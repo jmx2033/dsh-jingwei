@@ -1,0 +1,57 @@
+{
+  "name": "dsh-jingwei",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "同砚·经纬：多 Agent 协作开发编排层",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "client.css",
+    "runtime.js",
+    "domain.js",
+    "journal.js",
+    "settings.js",
+    "rpc.js",
+    "adapter.js",
+    "gates.js",
+    "tools.js",
+    "role-presets",
+    "scripts",
+    "cordis.patch.yml",
+    "README.md",
+    "COMPARISON.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check index.js && node --test",
+    "demo": "node scripts/demo.mjs --scenario all",
+    "check:package": "node scripts/check-package-files.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings-general",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  }
+}

@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>经纬离线 UI 验收夹具</title>
+  <link rel="stylesheet" href="/client.css">
+  <style>
+    html, body { margin: 0; min-height: 100%; background: #f4f0e7; }
+    .fixture-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 8px 16px; color: #1e2926; background: #fffdf8; border-bottom: 1px solid #d9d3c7; font: 13px/1.4 system-ui, sans-serif; }
+    .fixture-bar strong { white-space: nowrap; }
+    .fixture-bar nav { display: flex; flex-wrap: wrap; gap: 4px; }
+    .fixture-bar a { display: inline-block; padding: 5px 8px; border-radius: 4px; color: #27675f; text-decoration: none; white-space: nowrap; }
+    .fixture-bar a[aria-current="page"] { color: #1e2926; background: #e8ede7; font-weight: 700; }
+    #root { min-height: calc(100vh - 42px); }
+  </style>
+</head>
+<body>
+  <header class="fixture-bar">
+    <strong>经纬离线验收 · <span id="fixture-state"></span></strong>
+    <nav aria-label="选择离线 UI 状态">
+      <a href="/?state=initial">初始加载</a>
+      <a href="/?state=empty">空计划</a>
+      <a href="/?state=plan">运行计划</a>
+      <a href="/?state=error">加载错误</a>
+      <a href="/?state=open-error">打开会话失败</a>
+    </nav>
+    <span>视口 <code id="fixture-viewport">读取中</code></span>
+    <span id="fixture-action-result" role="status" aria-live="polite" data-outcome="idle">本地 openSession 回调尚未触发</span>
+    <span>本地数据与 DOM shim；不验证 React 生命周期；不连接宿主</span>
+  </header>
+  <div id="root" aria-live="polite"></div>
+  <script>window.__ModuleLoader__ = { load(registration) { window.__jwRegistration = registration } }</script>
+  <script src="/client.js"></script>
+  <script>
+    (() => {
+      const views = {
+        initial: { label: '初始加载', snapshot: null, hooks: ['map', null, true, '', '', 0] },
+        empty: { label: '空计划', snapshot: { plans: [], planningRequests: [], taskEventCursor: 0, lastSeq: 0 }, hooks: ['map'] },
+        plan: {
+          label: '运行计划',
+          snapshot: {
+            plans: [{
+              id: 'offline-plan', title: '离线浏览器 UI 验收', goal: '用固定样本检查经纬计划、空状态与窄屏布局。',
+              repoPath: 'D:/fixture/offline-ui', status: 'active', version: 1,
+              workflowSnapshot: { label: '离线验收流程', workflowVersion: 1, roles: [{ id: 'planner', name: '策划' }, { id: 'implementer', name: '实现' }, { id: 'tester', name: '测试' }], phases: [] },
+              nodes: [
+                { id: 'plan', title: '确认验收样本', roleId: 'planner', dependsOn: [], status: 'done', attempt: 1,
+                  progress: [{ at: '2026-12-18T09:00:00+08:00', phase: 'plan', summary: '固定本地样本；浏览器页不会请求经纬运行时。' }], gates: [], result: { summary: '离线数据准备完成。', checks: [{ name: '样本结构', status: 'passed', summary: '计划和节点字段可由当前客户端读取。' }] } },
+                { id: 'render', title: '渲染真实客户端与样式', roleId: 'implementer', dependsOn: ['plan'], status: 'running', attempt: 1,
+                  progress: [{ at: '2026-12-18T09:05:00+08:00', phase: 'modify', summary: '由浏览器直接载入仓库中的 client.js 与 client.css。' }], gates: [], result: { summary: '四种状态可通过顶部链接切换。', artifacts: [{ id: 'fixture-page', kind: 'fixture', title: '离线验收页面', description: '不需要登录、React 包或生产数据。' }] } },
+                { id: 'verify', title: '核对桌面与窄屏', roleId: 'tester', dependsOn: ['render'], status: 'waitingDeps', attempt: 0,
+                  progress: [], gates: [{ id: 'visual-review', type: 'review', required: true, status: 'pending', evidence: '待在 1440px 与 390px 视口检查。' }], result: { summary: '等待浏览器尺寸验收。', checks: [{ name: '水平溢出', status: 'pending', summary: '请观察两种视口。' }], openIssues: ['此夹具的交互 state setter 只改本地样本，不会发送 RPC。'] } },
+              ],
+            }],
+            planningRequests: [{ requestId: 'offline-request', taskId: 'offline-task', planId: 'offline-plan', status: 'completed', goal: '检查经纬在桌面与手机宽度下的显示。' }],
+            roleSessions: [
+              { id: 'offline-planner', roleId: 'planner', name: '离线策划协作者', sessionId: 'fixture-session-planner', status: 'running' },
+              { id: 'offline-reviewer', roleId: 'tester', name: '离线验收协作者', sessionId: 'fixture-session-open-failure', status: 'blocked' },
+            ],
+            taskEventCursor: 3, lastSeq: 6,
+          },
+          hooks: ['map'],
+        },
+        error: { label: '加载错误', snapshot: null, hooks: ['map', null, false, '离线样本模拟：无法读取计划与事件。', '', 0] },
+      }
+      views['open-error'] = { ...views.plan, label: '打开会话失败样本', openFailure: true }
+      const requestedState = new URLSearchParams(location.search).get('state') || 'plan'
+      const state = Object.hasOwn(views, requestedState) ? requestedState : 'plan'
+      const view = views[state]
+      document.body.dataset.fixtureState = state
+      document.getElementById('fixture-state').textContent = view.label
+      for (const link of document.querySelectorAll('.fixture-bar a')) {
+        if (new URL(link.href).searchParams.get('state') === state) link.setAttribute('aria-current', 'page')
+      }
+      const viewportLabel = document.getElementById('fixture-viewport')
+      const updateViewport = () => { viewportLabel.textContent = `${window.innerWidth}×${window.innerHeight}` }
+      window.addEventListener('resize', updateViewport)
+      updateViewport()
+
+      let activeHooks = { values: [], index: 0 }
+       const hookFrames = new Map()
+       let rerender = () => {}
+      const React = {
+        Fragment: Symbol.for('jingwei.fragment'),
+        createElement(type, props, ...children) {
+          const childList = children.flat(Infinity).filter(child => child !== false && child !== true && child != null)
+          const nextProps = { ...(props || {}) }
+          if (childList.length === 1) nextProps.children = childList[0]
+          else if (childList.length > 1) nextProps.children = childList
+          return { type, props: nextProps, children: childList }
+        },
+        useState(initial) {
+          const frame = activeHooks
+          const slot = frame.index++
+          if (!Object.prototype.hasOwnProperty.call(frame.values, slot)) frame.values[slot] = typeof initial === 'function' ? initial() : initial
+          return [frame.values[slot], value => { frame.values[slot] = typeof value === 'function' ? value(frame.values[slot]) : value; rerender() }]
+        },
+        useRef(initial) {
+          const slot = activeHooks.index++
+          if (!Object.prototype.hasOwnProperty.call(activeHooks.values, slot)) activeHooks.values[slot] = { current: initial }
+          return activeHooks.values[slot]
+        },
+        useEffect() {},
+      }
+      const plugin = window.__jwRegistration.factory(name => name === 'react' ? React : undefined)
+      const openSessionCalls = window.__jwFixtureOpenSessionCalls = []
+      const openSession = sessionId => {
+        openSessionCalls.push(sessionId)
+        const feedback = document.getElementById('fixture-action-result')
+        if (view.openFailure && sessionId === 'fixture-session-open-failure') {
+          feedback.dataset.outcome = 'failure'
+          feedback.textContent = '本地夹具回执：打开会话失败样本已触发。'
+          throw new Error('离线样本：模拟无法打开该协作者会话。')
+        }
+        feedback.dataset.outcome = 'success'
+        feedback.textContent = `本地夹具回执：已记录打开请求 ${sessionId}`
+        return undefined
+      }
+      window.__jwFixtureOpenSession = openSession
+      const api = {
+        snapshot: async () => view.snapshot || { plans: [], planningRequests: [], taskEventCursor: 0, lastSeq: 0 },
+        styles: async () => '', getSettings: async () => ({}), updateSettings: async value => value,
+        planningRequest: async () => ({}), planDecision: async () => ({}), gateDecision: async () => ({}), recoverNode: async () => ({}),
+      }
+
+      function renderTree(tree, parent) {
+        if (Array.isArray(tree)) { tree.forEach(child => renderTree(child, parent)); return }
+        if (tree == null || tree === false || tree === true) return
+        if (typeof tree === 'string' || typeof tree === 'number') { parent.append(document.createTextNode(String(tree))); return }
+        if (typeof tree.type === 'function') {
+          const previous = activeHooks
+          let frame = hookFrames.get(tree.type)
+          if (!frame) { frame = { values: [], index: 0 }; hookFrames.set(tree.type, frame) }
+          frame.index = 0
+          activeHooks = frame
+          const output = tree.type(tree.props)
+          activeHooks = previous
+          renderTree(output, parent)
+          return
+        }
+        if (tree.type === React.Fragment) { renderTree(tree.children, parent); return }
+        const element = document.createElement(tree.type)
+        for (const [key, value] of Object.entries(tree.props || {})) {
+          if (key === 'children' || key === 'key' || key === 'ref' || key.startsWith('on') || value == null) continue
+          if (key === 'className') element.className = value
+          else if (key === 'htmlFor') element.htmlFor = value
+          else if (['disabled', 'checked', 'required', 'multiple'].includes(key)) element[key] = !!value
+          else if (['value', 'rows', 'tabIndex', 'type'].includes(key)) element[key] = value
+          else element.setAttribute(key, String(value))
+        }
+        for (const [key, handler] of Object.entries(tree.props || {})) {
+          const eventName = ({ onClick: 'click', onChange: 'change', onSubmit: 'submit', onKeyDown: 'keydown' })[key]
+          if (eventName && typeof handler === 'function') element.addEventListener(eventName, event => {
+            if (eventName === 'submit') event.preventDefault()
+            handler(event)
+          })
+        }
+        parent.append(element)
+        tree.children.forEach(child => renderTree(child, element))
+      }
+
+      hookFrames.set(plugin.__test.ConversationView, { values: [...view.hooks], index: 0 })
+      const previousHooks = activeHooks
+      activeHooks = hookFrames.get(plugin.__test.ConversationView)
+      const tree = plugin.__test.ConversationView({ api, sessionId: 'offline-fixture-session', initialSnapshot: view.snapshot, openSession })
+      activeHooks = previousHooks
+      renderTree(tree, document.getElementById('root'))
+       rerender = () => {
+         const root = document.getElementById('root')
+         root.replaceChildren()
+         const previous = activeHooks
+         activeHooks = hookFrames.get(plugin.__test.ConversationView)
+         const updatedTree = plugin.__test.ConversationView({ api, sessionId: 'offline-fixture-session', initialSnapshot: view.snapshot, openSession })
+         activeHooks = previous
+         renderTree(updatedTree, root)
+       }
+      window.__jwFixtureMeasure = () => ({
+        state, viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
+        layoutWidth: document.documentElement.clientWidth,
+        documentWidth: document.documentElement.scrollWidth, bodyWidth: document.body.scrollWidth,
+        appWidth: document.querySelector('.jw-shell')?.getBoundingClientRect().width ?? null,
+        title: document.querySelector('.jw-plan-title-row h2')?.textContent || '',
+        sessionIds: [...document.querySelectorAll('.jw-session-list code')].map(node => node.textContent),
+         sessionErrors: [...document.querySelectorAll('.jw-session-error')].map(node => node.textContent),
+        openCalls: [...openSessionCalls],
+        openFeedback: document.getElementById('fixture-action-result').dataset.outcome,
+      })
+    })()
+  </script>
+</body>
+</html>
