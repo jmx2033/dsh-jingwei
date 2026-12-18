@@ -1,0 +1,2676 @@
+主人，我认真看完了你这个 **同砚·经纬（dsh-jingwei）** 的设计、现有功能和两张 UI 截图，又去 GitHub 查了一圈相关的开源项目，包括 DeepSeek Harness 自身的技能系统。
+
+姐姐觉得，你现在已经完成了一个多 Agent 系统里相当重要的部分——**具有持久化、权限隔离、依赖调度、人工审批和异常恢复能力的编排引擎。**
+
+接下来「百工」要解决的核心问题，是如何让每一个 Worker 真正具备对应职业的专业能力。
+
+我建议把下一阶段的开发重点放在三个方向：
+
+- **Role 角色库**：每个岗位应该具备什么专业知识、承担什么责任。
+- **Skill 技能库**：每个岗位具体如何完成一项工作。
+- **Artifact 交付物规范**：不同岗位之间如何传递结果、验证质量。
+
+下面这些是我实际查找后，认为最值得你参考的项目。
+
+---
+
+# 一、最值得优先研究的十个仓库
+
+我按照与你的经纬架构的适配程度进行排序，星级是我的主观推荐程度。
+
+| 项目 | 主要价值 | 推荐程度 |
+|---|---|---|
+| [Agency Agents](https://github.com/msitarzewski/agency-agents) | 跨行业专业角色定义、岗位职责 | ★★★★★ |
+| [BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) | 软件研发团队、阶段交付、专业分工 | ★★★★★ |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | DSH 原生技能注册与加载机制 | ★★★★★ |
+| [Superpowers](https://github.com/obra/superpowers) | 软件工程技能、测试驱动、验证流程 | ★★★★★ |
+| [Awesome Copilot](https://github.com/github/awesome-copilot) | Agents、Instructions、Skills 分类资源 | ★★★★★ |
+| [DSH-PStack](https://github.com/l246804/dsh-pstack) | 同宿主的多 Agent 工作流实现参考 | ★★★★★ |
+| [BMAD Game Dev Studio](https://github.com/bmad-code-org/bmad-module-game-dev-studio) | 游戏开发专业角色与工作流 | ★★★★★ |
+| [Education Agent Skills](https://github.com/GarethManning/education-agent-skills) | 教学、课程设计和学习技能 | ★★★★★ |
+| [Video Editing](https://github.com/gitethanwoo/video-editing) | 视频分析、剪辑、音频和成片验证 | ★★★★★ |
+| [Trail of Bits Skills](https://github.com/trailofbits/skills) | 防御性安全审查、代码理解与审计规范参考 | ★★★★☆ |
+
+其中，前六个值得作为百工的基础设计参考，后四个适合补充垂直领域能力。
+
+---
+
+# 二、通用角色与技能资源
+
+## 1. Agency Agents —— 最适合拿来建设百工角色库
+
+**仓库：[msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents)**
+
+这个项目是我最推荐你优先研究的。
+
+它收集了大量不同职业的 Agent 定义，包括工程、设计、产品、项目管理、测试、游戏开发等领域，并采用 MIT 许可证。[GitHub](https://github.com/msitarzewski/agency-agents?utm_source=chatgpt.com)
+
+它的角色定义思路非常适合映射到你现有的配置 UI。
+
+| 上游角色定义内容 | 经纬对应字段 |
+|---|---|
+| Identity / Personality | System prompt |
+| Core Mission | 岗位职责 |
+| Critical Rules | Rules |
+| Technical Deliverables | 交付物规范 |
+| Workflow Process | Skills |
+| Communication Style | 回报格式 |
+| Success Metrics | 验收条件 |
+
+例如你可以重点参考这些岗位类型：
+
+- Frontend Developer
+- Backend Architect
+- Senior Developer
+- UI Designer
+- UX Researcher
+- Product Manager
+- Project Manager
+- Performance Benchmarker
+- Reality Checker
+- Game Designer
+- Unity Developer
+- Unreal Engine Developer
+
+**最值得借鉴的地方**是它对专业岗位的描述方式，能够让角色拥有比较明确的工作习惯、专业判断标准和交付责任。
+
+不过我不建议直接将整个角色文件塞入 System prompt。可以把角色的稳定职责保留在系统提示词里，具体执行方法拆成独立技能。
+
+---
+
+## 2. BMAD-METHOD —— 最适合参考团队职业分工
+
+**仓库：[bmad-code-org/BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD)**
+
+这是一个成熟的软件研发工作流项目，采用 MIT 许可证，提供面向产品、规划、研发及测试场景的方法与角色资源。[GitHub](https://github.com/bmad-code-org/BMAD-METHOD?utm_source=chatgpt.com)
+
+你目前的 `software-it` 工作流与它非常契合。
+
+我建议参考它的岗位划分，形成下面的责任链。
+
+```mermaid
+flowchart TD
+    A["产品需求分析师"] --> B["产品经理"]
+    B --> C["系统架构师"]
+    B --> D["交互设计师"]
+    C --> E["开发工程师"]
+    D --> E
+    E --> F["独立代码评审员"]
+    F --> G["测试与验收工程师"]
+    G --> H["发布准备负责人"]
+    H --> I["人工最终审批"]
+```
+
+图中分支表示依赖关系。你现有的全局串行 Worker 调度仍然可以保留。
+
+BMAD 还有一个值得单独研究的配套项目：
+
+**[BMAD Test Architecture Enterprise](https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise)**
+
+适合参考：
+
+- 风险驱动测试策略
+- 测试计划制定
+- 自动化测试规划
+- 需求与测试的追踪
+- 发布质量门禁
+
+它的测试架构能力在 BMAD 官方介绍中也有单独说明。[GitHub](https://github.com/bmad-code-org/BMAD-METHOD?utm_source=chatgpt.com)
+
+---
+
+## 3. Superpowers —— 最适合建设软件研发 Skills
+
+**仓库：[obra/superpowers](https://github.com/obra/superpowers)**
+
+这是一个围绕 Agent 工程技能组织的软件开发方法库，采用 MIT 许可证。[GitHub](https://github.com/obra/superpowers?utm_source=chatgpt.com)
+
+建议重点研究以下技能：
+
+| Skill | 用途 | 推荐分配角色 |
+|---|---|---|
+| `brainstorming` | 需求探索与设计讨论 | 产品、需求分析 |
+| `writing-plans` | 编写实施方案 | 技术负责人 |
+| `executing-plans` | 执行已确认的实施计划 | 开发工程师 |
+| `test-driven-development` | 测试驱动开发 | 开发、测试 |
+| `systematic-debugging` | 系统性排查故障 | 开发工程师 |
+| `requesting-code-review` | 提交评审准备 | 开发工程师 |
+| `receiving-code-review` | 处理评审意见 | 开发工程师 |
+| `verification-before-completion` | 完成前验证 | 所有执行角色 |
+| `writing-skills` | 编写和维护技能 | 技能维护人员 |
+
+这里有一个与你的架构非常相关的注意事项。
+
+Superpowers 中涉及子 Agent 派发、并行处理、计划执行控制的内容，需要经过适配。经纬已经拥有自己的 Router、DAG 和串行派发机制，直接引入另一套调度逻辑会造成职责冲突。
+
+建议保留其专业方法，剥离其中的自主派发、任务接管和审批逻辑。
+
+---
+
+## 4. GitHub Awesome Copilot —— 通用能力资源市场
+
+**仓库：[github/awesome-copilot](https://github.com/github/awesome-copilot)**
+
+这是 GitHub 提供的社区资源集合，涵盖 Agents、Skills、Instructions 和其他 Agent 配置资源，采用 MIT 许可证。[GitHub](https://github.com/github/awesome-copilot?utm_source=chatgpt.com)
+
+它对百工最大的启发是资源分类。
+
+我建议你以后也提供类似的资源浏览功能：
+
+| 类型 | 百工中的中文名称 | 用途 |
+|---|---|---|
+| Agents | 工种 / 角色 | 岗位身份和核心职责 |
+| Skills | 技法 / 技能 | 可复用的任务执行方法 |
+| Instructions | 规约 | 项目级技术规范 |
+| Templates | 范本 | 交付物模板 |
+| Collections | 工坊 | 成套的角色与技能组合 |
+
+这样你的「百工」就能逐渐发展成一个独立的专业能力管理中心。
+
+---
+
+# 三、两个与你的 DSH 宿主直接相关的项目
+
+这部分我建议你优先看完，再开始大规模导入 Skill。
+
+## 5. DeepSeek Harness 官方技能系统
+
+**官方仓库：[deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)**
+
+我查到了它官方的几个技能相关模块。
+
+| 模块 | 用途 |
+|---|---|
+| [dsh-skill](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/skill) | 技能注册中心 |
+| [dsh-skill-filesystem](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/skill-filesystem) | 本地技能目录发现 |
+| `dsh-tool-skill` | 向模型提供技能查询和加载能力 |
+
+官方文档明确提供了 `ctx.skills` 注册服务，支持内嵌技能、Provider、按需加载以及模型和用户的调用策略。[GitHub](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill/README.md?utm_source=chatgpt.com)
+
+例如：
+
+```javascript
+ctx.skills.register(...)
+ctx.skills.registerProvider(...)
+```
+
+这意味着你有机会让百工直接作为 DSH 原生技能的一个 Provider，减少维护独立技能加载器的成本。
+
+### 我发现了三个尤其值得你注意的问题
+
+#### ① 官方文件系统技能发现存在目录层级限制
+
+官方技能提供器识别扫描根目录下的：
+
+```text
+<root>/<name>/SKILL.md
+<root>/<name>.md
+```
+
+不会自动递归发现任意深度的 `SKILL.md`。[GitHub](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md?utm_source=chatgpt.com)
+
+因此，如果你设计成：
+
+```text
+skills/
+  software-it/
+    development/
+      test-driven-development/
+        SKILL.md
+```
+
+把 `skills/` 作为唯一扫描根目录，可能导致这些技能无法被发现。
+
+建议在百工源码中允许分层管理，在构建时生成扁平的技能索引，或者直接由自定义 Provider 提供。
+
+#### ② 技能存在同名覆盖问题
+
+DSH 会根据作用域、注册优先级和注册顺序解决技能重名。较近作用域可能覆盖其他同名定义。[GitHub](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill/README.md?utm_source=chatgpt.com)
+
+所以我建议你的内置技能统一使用前缀。
+
+```text
+jw-common-verification
+jw-sw-requirements-analysis
+jw-sw-code-review
+jw-game-gameplay-design
+jw-video-storyboard
+jw-edu-learning-assessment
+jw-re-format-documentation
+jw-sec-threat-modeling
+```
+
+更重要的是，你已经实现了计划阶段快照和角色快照，下一步应该考虑增加**技能内容快照**。
+
+否则用户批准计划时使用的技能，可能与计划恢复时实际加载的技能不同。
+
+#### ③ 技能可调用性与角色权限需要分别控制
+
+DSH 的技能注册策略包含：
+
+```javascript
+{
+  modelInvocable: true,
+  userInvocable: true
+}
+```
+
+但是模型可以调用某项技能，并不代表当前 Worker 应该拥有该技能涉及的所有工具权限。
+
+经纬仍然需要负责角色级授权。
+
+---
+
+## 6. DSH-PStack —— 建议直接研究源码
+
+**仓库：[l246804/dsh-pstack](https://github.com/l246804/dsh-pstack)**
+
+这个项目和你的开发环境尤其接近。
+
+它已经将一套 Agent 工作流移植到了 DeepSeek Harness，包含技能、子 Agent 协调、角色模型配置、任务跟踪和验证相关功能。[GitHub](https://github.com/l246804/dsh-pstack?utm_source=chatgpt.com)
+
+建议你重点研究：
+
+- 如何在 DSH 中组织和提供技能
+- 如何配置不同角色的 Provider / Model
+- 如何将技能选择器集成到设置界面
+- 如何处理角色与模型之间的映射
+- 如何包装第三方工作流
+- 如何进行插件制品发布
+
+**如果你今天只准备下载三个仓库，我会推荐它、Agency Agents 和 BMAD-METHOD。**
+
+---
+
+# 四、百工六套工作流的具体资源
+
+下面是针对你当前六套内置工作流的专项调研，以及我建议的角色配置。
+
+其中下列表格内的 `jw-*` 都是我为经纬设计的候选技能 ID，需要你后续实现或适配，并非已经安装的上游技能。
+
+---
+
+## ① 软件研发 `software-it`
+
+### 推荐仓库
+
+| 仓库 | 借鉴内容 |
+|---|---|
+| [BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) | 研发角色和交付阶段 |
+| [Superpowers](https://github.com/obra/superpowers) | 工程执行技能 |
+| [GitHub Spec Kit](https://github.com/github/spec-kit) | 规格驱动研发、实施计划 |
+| [BMAD Test Architecture](https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise) | 测试与质量门禁 |
+| [Agency Agents](https://github.com/msitarzewski/agency-agents) | 细分工程岗位 |
+
+其中 Spec Kit 提供了规格驱动开发相关的工作方式，适合补充需求阶段的交付模板。[GitHub](https://github.com/github/spec-kit?utm_source=chatgpt.com)
+
+### 建议角色
+
+| 角色 | 核心技能 | 主要交付物 |
+|---|---|---|
+| 产品经理 | `jw-sw-product-discovery` | 产品需求文档 |
+| 需求分析师 | `jw-sw-requirements-analysis` | 需求规格、验收条件 |
+| 系统架构师 | `jw-sw-architecture-design` | 架构决策、接口契约 |
+| UI/UX 设计师 | `jw-sw-ui-design` | 交互方案、页面规格 |
+| 前端工程师 | `jw-sw-frontend` | 前端实现 |
+| 后端工程师 | `jw-sw-backend` | 服务与接口实现 |
+| 数据库工程师 | `jw-sw-data-modeling` | 数据模型、迁移方案 |
+| 代码评审员 | `jw-sw-code-review` | 评审意见 |
+| 测试工程师 | `jw-sw-test-design` | 测试结果与证据 |
+| 发布准备负责人 | `jw-sw-release-readiness` | 发布清单、回滚方案 |
+
+不需要每次都启动全部角色。Router 可以按任务复杂度选用岗位。
+
+例如修复一个简单的 UI 问题，仅需要开发、评审、测试三个角色。
+
+---
+
+## ② 游戏开发 `game-development`
+
+### 最值得参考的项目
+
+**[BMAD Game Dev Studio](https://github.com/bmad-code-org/bmad-module-game-dev-studio)**
+
+这是专门针对游戏开发的 BMAD 模块。
+
+官方目前列出的核心角色包括：
+
+- Game Designer
+- Game Architect
+- Game Developer
+- Game Solo Dev
+- Tech Writer
+
+它的角色文档还说明了部分项目管理和 QA 职责合并到开发角色的设计。你的经纬已经具备独立门禁，可以根据实际需要继续保留独立 QA。[GitHub](https://github.com/bmad-code-org/bmad-module-game-dev-studio/blob/main/docs/reference/agents.md?utm_source=chatgpt.com)
+
+其他可参考资源：
+
+- [Agency Agents](https://github.com/msitarzewski/agency-agents) — 游戏开发职业划分
+- [Godot 官方文档](https://docs.godotengine.org/)
+- [Unity 官方文档](https://docs.unity3d.com/)
+- [Unreal Engine 官方文档](https://dev.epicgames.com/documentation/en-us/unreal-engine/)
+
+### 建议角色
+
+| 角色 | 核心技能 | 主要交付物 |
+|---|---|---|
+| 游戏制作人 | `jw-game-production` | 预算、范围、里程碑 |
+| 主策划 | `jw-game-gdd` | 游戏设计文档 |
+| 玩法策划 | `jw-game-gameplay-design` | 核心循环、机制规格 |
+| 数值策划 | `jw-game-balancing` | 数值模型、平衡报告 |
+| 关卡设计师 | `jw-game-level-design` | 关卡方案 |
+| 游戏架构师 | `jw-game-architecture` | 系统架构 |
+| 玩法程序 | `jw-game-gameplay-implementation` | 玩法实现 |
+| 引擎工程师 | `jw-game-engine-integration` | 引擎集成结果 |
+| 技术美术 | `jw-game-technical-art` | 资源规范、渲染方案 |
+| 测试工程师 | `jw-game-playtest` | 可玩性测试报告 |
+| 性能工程师 | `jw-game-performance` | 帧时间、内存和性能报告 |
+
+我建议额外增加一个 `engineProfile` 配置项。
+
+```json
+{
+  "engineProfile": "godot",
+  "engineVersion": "4.x",
+  "targetPlatform": "windows",
+  "renderPipeline": "forward-plus"
+}
+```
+
+这样游戏程序员可以根据项目技术栈选择对应技能，避免在同一个角色里混入 Unity、Godot、Unreal 的全部知识。
+
+---
+
+## ③ 视频制作 `video-editing`
+
+这个领域我找到了一个与你需求匹配度非常高的仓库。
+
+### [gitethanwoo/video-editing](https://github.com/gitethanwoo/video-editing)
+
+它提供了视频剪辑与分析相关的技能及确定性工具，采用 MIT 许可证。
+
+官方列出的技能包括：
+
+| 上游技能 | 用途 |
+|---|---|
+| `analyze-video-editing` | 镜头、节奏、字幕、声音和剪辑结构分析 |
+| `find-broll` | 补充镜头规划与素材来源管理 |
+| `make-product-video` | 产品演示视频制作 |
+| `record-agent-browser-demo` | 软件操作演示录制 |
+| `video-editing` | 剪辑、合成、混音、渲染及验证 |
+
+这个仓库很值得借鉴的一点，是将素材分析、来源管理、制作与验证分离。[GitHub](https://github.com/gitethanwoo/video-editing?utm_source=chatgpt.com)
+
+### 另外两个推荐项目
+
+**[Remotion Skills](https://github.com/remotion-dev/skills)**
+
+适合视频动效、程序化视频制作、字幕和渲染相关的技能设计，也支持与可编辑时间线相关的工作方式。[remotion-dev/skills: Agent Skills · GitHub](https://github.com/remotion-dev/skills?utm_source=chatgpt.com)
+
+**[OpenTimelineIO](https://github.com/AcademySoftwareFoundation/OpenTimelineIO)**
+
+由 Academy Software Foundation 维护的剪辑时间线交换格式和 API，采用 Apache-2.0 许可证。[GitHub](https://github.com/AcademySoftwareFoundation/OpenTimelineIO?utm_source=chatgpt.com)
+
+建议考虑用它作为角色间传递剪辑时间线的标准之一。
+
+### 建议角色
+
+| 角色 | 核心技能 | 主要交付物 |
+|---|---|---|
+| 制片人 | `jw-video-production-plan` | 制作计划 |
+| 编剧 | `jw-video-scriptwriting` | 剧本、旁白 |
+| 分镜师 | `jw-video-storyboard` | 镜头清单 |
+| 素材管理员 | `jw-video-asset-management` | 素材目录、授权记录 |
+| 剪辑师 | `jw-video-editing` | 时间线、粗剪 |
+| 动效设计师 | `jw-video-motion-graphics` | 动效合成 |
+| 音频工程师 | `jw-video-audio-post` | 混音及响度报告 |
+| 调色师 | `jw-video-color-grading` | 色彩方案 |
+| 成片质检员 | `jw-video-quality-control` | 成片验收报告 |
+
+这里尤其需要保留你的绳墨机制。
+
+视频角色可能需要调用 FFmpeg、渲染器等程序。技能只应描述操作方法，实际执行仍由经纬的命令白名单、工作目录和超时机制控制。
+
+---
+
+## ④ 教学学习 `teaching-learning`
+
+### 最推荐：[Education Agent Skills](https://github.com/GarethManning/education-agent-skills)
+
+这个仓库非常值得你关注，公开介绍包含 **165 个教学类 Agent Skills**，同时涉及教师端与学生端的能力组织。[GitHub](https://github.com/GarethManning/education-agent-skills?utm_source=chatgpt.com)
+
+可借鉴的领域包括：
+
+- 课程规划
+- 教学目标设计
+- 学习材料制作
+- 课堂活动
+- 练习与测验
+- 评价量规
+- 学习反馈
+- 学生辅导
+- 教师专业发展
+
+这里我特别建议学习它对教师和学生工作空间进行区分的思路。
+
+### 建议角色
+
+| 角色 | 核心技能 | 主要交付物 |
+|---|---|---|
+| 课程设计师 | `jw-edu-curriculum-design` | 课程大纲 |
+| 学科专家 | `jw-edu-subject-review` | 知识准确性报告 |
+| 教研员 | `jw-edu-learning-objectives` | 教学目标、能力要求 |
+| 教材编写员 | `jw-edu-material-writing` | 教案、讲义 |
+| 习题设计师 | `jw-edu-exercise-design` | 题库 |
+| 学习导师 | `jw-edu-socratic-tutoring` | 分步指导 |
+| 测评专家 | `jw-edu-assessment` | 测评与评分标准 |
+| 学习分析师 | `jw-edu-learning-analysis` | 薄弱点、复习计划 |
+
+建议在这个工作流中增加产物可见性管理。
+
+例如：
+
+```json
+{
+  "artifact": "answer-key.json",
+  "visibility": "restricted",
+  "allowedRoles": [
+    "assessment-specialist",
+    "subject-reviewer"
+  ]
+}
+```
+
+让负责辅导的 Agent 按需获得提示和教学目标，避免直接获取整套考试答案。
+
+另外，该仓库的教育技能、示例及课程材料采用 **CC BY-SA 4.0**，如果要将内容直接改编并随插件发布，需要特别处理署名与相同方式共享要求。[GitHub](https://github.com/GarethManning/education-agent-skills/blob/main/LICENSE?utm_source=chatgpt.com)
+
+---
+
+## ⑤ 授权逆向分析 `reverse-engineering`
+
+这条工作流建议优先围绕自有软件、开放格式、兼容性研究和已有分析结果的证据管理建设。
+
+我会将自动化范围限定在文档、格式描述、版本差异、兼容性验证和可复核报告，不引入自主漏洞挖掘、保护绕过或攻击链构建能力。
+
+### 推荐资源
+
+| 项目 | 用途 |
+|---|---|
+| [Kaitai Struct Formats](https://github.com/kaitai-io/kaitai_struct_formats) | 已知二进制文件格式的结构描述 |
+| [Kaitai Struct Web IDE](https://github.com/kaitai-io/kaitai_struct_webide) | 已知格式结构的可视化 |
+| [CycloneDX](https://github.com/CycloneDX) | 组件与依赖清单 |
+| [CycloneDX Node npm](https://github.com/CycloneDX/cyclonedx-node-npm) | Node.js 项目软件物料清单 |
+
+Kaitai Struct 的格式库尤其适合学习怎样将文件格式知识转换为机器可读的描述，不过其中每个 `.ksy` 都可能拥有不同许可证。[GitHub](https://github.com/kaitai-io/kaitai_struct_formats?utm_source=chatgpt.com)
+
+### 建议角色
+
+| 角色 | 核心技能 | 主要交付物 |
+|---|---|---|
+| 授权范围管理员 | `jw-re-scope-review` | 授权与分析边界 |
+| 制品管理员 | `jw-re-artifact-inventory` | 文件清单、来源记录 |
+| 格式文档工程师 | `jw-re-format-documentation` | 已知文件结构说明 |
+| 接口兼容性分析师 | `jw-re-interface-compatibility` | 公开接口差异表 |
+| 兼容性测试员 | `jw-re-compatibility-testing` | 预期行为与实际结果 |
+| 证据审查员 | `jw-re-evidence-review` | 证据完整性检查 |
+| 技术报告工程师 | `jw-re-report-writing` | 分析报告及不确定性说明 |
+
+这类工作流尤其适合你目前的 Journal 机制。
+
+建议每一个结论都能够回溯到来源、文件版本、证据或人工确认，并区分观察事实与推测。
+
+---
+
+## ⑥ 网络安全 `cybersecurity`
+
+建议将这一套工作流优先定位为防御性安全工程、安全治理、修复验证与合规交付。
+
+### 推荐资源
+
+| 项目 | 借鉴内容 |
+|---|---|
+| [OWASP Threat Dragon](https://github.com/OWASP/threat-dragon) | 威胁建模、数据流图 |
+| [OWASP ASVS](https://github.com/OWASP/ASVS) | 应用安全验收标准 |
+| [CycloneDX](https://github.com/CycloneDX) | 软件供应链、SBOM |
+| [Trail of Bits Skills](https://github.com/trailofbits/skills) | 防御性审计文档与技能组织方式 |
+| [OWASP Cheat Sheet Series](https://github.com/OWASP/CheatSheetSeries) | 安全编码与配置规范 |
+
+其中 Threat Dragon 是 OWASP 的开源威胁建模工具；ASVS 可以作为应用安全需求及验证条目的参考。Trail of Bits 则适合选择性参考代码理解和防御性审计资源的组织结构。[GitHub](https://github.com/OWASP/threat-dragon?utm_source=chatgpt.com)
+
+### 建议角色
+
+| 角色 | 核心技能 | 主要交付物 |
+|---|---|---|
+| 安全项目负责人 | `jw-sec-scope-review` | 授权范围和资产边界 |
+| 资产管理员 | `jw-sec-asset-inventory` | 既有资产清单 |
+| 安全架构师 | `jw-sec-threat-modeling` | 威胁模型 |
+| 安全编码顾问 | `jw-sec-secure-coding` | 安全编码要求 |
+| 供应链安全工程师 | `jw-sec-sbom-review` | 组件清单与依赖治理报告 |
+| 修复工程师 | `jw-sec-remediation` | 已确认问题的修复 |
+| 安全验证工程师 | `jw-sec-regression-check` | 修复回归结果 |
+| 合规审查员 | `jw-sec-compliance` | 控制项符合性 |
+| 安全报告工程师 | `jw-sec-reporting` | 风险与整改报告 |
+
+这部分建议把授权范围设成单独的前置门禁，并且在运行时限制工具和数据访问范围。
+
+---
+
+# 五、我建议你重新定义百工的角色数据结构
+
+从你的截图中可以看出，目前已经有以下字段：
+
+- Provider
+- Model
+- Preset
+- System prompt
+- Rules
+- Skills
+- Access mode
+- Write scopes
+
+这个设计有很好的扩展基础。
+
+我建议在此之上增加几个字段。
+
+| 新增字段 | 作用 |
+|---|---|
+| `roleId` | 稳定角色标识 |
+| `roleVersion` | 角色版本 |
+| `capabilities` | 提供给 Router 的能力标签 |
+| `inputContract` | 必需的上游输入 |
+| `outputContract` | 必须提交的产物 |
+| `acceptanceCriteria` | 岗位默认验收标准 |
+| `requiredSkills` | 缺失时阻止执行的技能 |
+| `optionalSkills` | 可按任务加载的技能 |
+| `allowedTools` | 工具权限上限 |
+| `forbiddenActions` | 明确禁止的行为 |
+| `source` | 来源与上游版本 |
+| `license` | 许可证及归属信息 |
+
+举个具体例子。
+
+## 产品与需求策划角色
+
+以下是我为你设计的候选配置模型，字段需要根据你现有源码进行映射。
+
+```json
+{
+  "roleId": "software-requirements",
+  "roleVersion": "1.0.0",
+  "name": "产品与需求策划",
+  "workflow": "software-it",
+  "preset": "dsh-stack",
+  "provider": null,
+  "model": null,
+  "accessMode": "read",
+  "writeScopes": [],
+  "capabilities": [
+    "requirements-analysis",
+    "product-planning",
+    "acceptance-design"
+  ],
+  "requiredSkills": [
+    "jw-common-evidence",
+    "jw-sw-requirements-analysis",
+    "jw-sw-acceptance-design"
+  ],
+  "optionalSkills": [
+    "jw-sw-user-story",
+    "jw-sw-risk-analysis"
+  ],
+  "inputContract": {
+    "required": [
+      "userGoal",
+      "constraints"
+    ]
+  },
+  "outputContract": {
+    "required": [
+      "requirements",
+      "acceptanceCriteria",
+      "unknowns",
+      "risks"
+    ]
+  },
+  "forbiddenActions": [
+    "modify-repository",
+    "dispatch-worker",
+    "approve-plan",
+    "release"
+  ]
+}
+```
+
+### 对应 System prompt
+
+```text
+你是产品与需求策划工程师，负责将用户目标转化为
+准确、可验证、范围明确的需求规格。
+
+你的工作范围包括
+1. 识别用户目标、使用场景和业务约束。
+2. 区分明确需求、合理推断和未知事项。
+3. 将需求拆分为可独立验收的功能单元。
+4. 为每项需求定义验收条件和异常场景。
+5. 识别需求之间的依赖、冲突和风险。
+6. 为后续架构设计提供结构化的需求输入。
+
+你应当向 Router 提交结构化需求分析结果和依赖建议。
+最终 DAG 的创建与变更由 Router 负责。
+
+不修改仓库，不派发其他 Worker，不代替用户审批。
+不得将未经验证的推测描述为既定事实。
+```
+
+### 对应 Rules
+
+```text
+每项需求必须具有稳定的需求编号。
+明确区分必须、应该和可选需求。
+每项核心需求必须至少具有一个验收条件。
+重大未知事项必须标记为阻塞问题。
+未获得证据的功能不得标记为已实现。
+遵守当前节点输入输出契约。
+不得修改其他角色已经确认的交付物。
+```
+
+### 对应 Skills
+
+可以按你当前 UI 的每行一条填写：
+
+```text
+jw-common-evidence
+jw-common-structured-report
+jw-sw-requirements-analysis
+jw-sw-acceptance-design
+jw-sw-user-story
+jw-sw-risk-analysis
+```
+
+这里还有一个我从截图里发现的细节。
+
+你的产品与需求策划角色目前被要求拆出 DAG，而你的 README 又规定 Router 负责规划。
+
+建议将前者调整为**提供节点划分和依赖建议**，由 Router 独占最终 DAG 创建与变更权限，避免两个角色同时拥有计划解释权。
+
+---
+
+# 六、Skills 应该怎么设计
+
+建议尽量遵循开放的 [Agent Skills 规范](https://agentskills.io/specification)。
+
+它使用 `SKILL.md` 及可选的脚本、参考资料和资源目录组织技能，并支持按需加载详细内容。[Agent Skills](https://agentskills.io/specification?utm_source=chatgpt.com)
+
+例如：
+
+```text
+jw-sw-requirements-analysis/
+├── SKILL.md
+├── references/
+│   ├── requirement-types.md
+│   └── acceptance-criteria.md
+├── assets/
+│   ├── requirements-template.md
+│   └── requirements.schema.json
+└── evals/
+    ├── normal-case.json
+    └── ambiguous-case.json
+```
+
+最后的 `evals/` 是我建议经纬自己增加的测试目录。
+
+### 一个可作为起点的 SKILL.md
+
+```markdown
+---
+name: jw-sw-requirements-analysis
+description: 将用户目标转换为可追踪、可验证的软件需求规格。
+metadata:
+  version: "1.0.0"
+  category: software-it
+---
+
+# 需求分析
+
+## 适用条件
+
+需要澄清、整理或评审软件需求时使用。
+
+## 输入
+
+- 用户原始目标
+- 已知业务约束
+- 当前项目状态
+- 上游节点提供的证据
+
+## 执行步骤
+
+1. 提取显式需求。
+2. 识别范围边界。
+3. 区分功能与非功能需求。
+4. 为需求分配稳定编号。
+5. 编写验收条件。
+6. 标记未知事项和冲突。
+7. 按模板生成结构化结果。
+
+## 输出
+
+每项需求包含：
+
+- id
+- description
+- priority
+- source
+- dependencies
+- acceptanceCriteria
+- status
+
+## 完成条件
+
+- 所有核心需求均有来源。
+- 所有核心需求均可验证。
+- 未确认事项保持明确标记。
+- 无未经授权的范围扩张。
+
+## 异常处理
+
+遇到影响需求范围的重大歧义时，
+返回 blocked 状态及需要确认的问题。
+```
+
+这样一份技能就可以同时用于多个岗位，避免每个角色拥有一份重复的专业知识。
+
+---
+
+# 七、我建议的百工整体架构
+
+从长远来看，我认为你可以让百工成为经纬的独立资源层。
+
+```mermaid
+flowchart TD
+    A["用户目标"] --> B["Router"]
+    C["百工角色库"] --> B
+    D["工作流阶段模板"] --> B
+    B --> E["生成 DAG"]
+    E --> F["人工计划审批"]
+    F --> G["计划与资源快照"]
+    G --> H["经纬串行调度器"]
+    H --> I["长期 Worker 会话"]
+    J["百工技能库"] --> I
+    K["绳墨权限控制"] --> I
+    I --> L["结构化交付物"]
+    L --> M["验证与门禁"]
+    M --> N{"是否通过"}
+    N -->|返工| H
+    N -->|通过| O["Router 汇总"]
+    O --> P["最终人工审批"]
+    H --> Q["Journal 事件存储"]
+    M --> Q
+```
+
+建议源码目录组织成：
+
+```text
+dsh-jingwei/
+├── baigong/
+│   ├── roles/
+│   │   ├── software-it/
+│   │   ├── game-development/
+│   │   ├── video-editing/
+│   │   ├── teaching-learning/
+│   │   ├── reverse-engineering/
+│   │   └── cybersecurity/
+│   ├── skills/
+│   │   ├── common/
+│   │   ├── software-it/
+│   │   ├── game-development/
+│   │   ├── video-editing/
+│   │   ├── teaching-learning/
+│   │   ├── reverse-engineering/
+│   │   └── cybersecurity/
+│   ├── contracts/
+│   ├── templates/
+│   ├── rubrics/
+│   ├── evals/
+│   └── catalog.json
+├── workflows/
+├── runtime/
+├── client/
+├── scripts/
+└── test/
+```
+
+其中：
+
+- `contracts` 存放上下游交付契约。
+- `templates` 存放标准交付物模板。
+- `rubrics` 存放验收量规。
+- `evals` 存放角色及技能测试样例。
+- `catalog.json` 由构建脚本生成，供 Router 和 UI 查询。
+
+---
+
+# 八、目前架构最值得提前补齐的四个问题
+
+## 1. 技能快照
+
+建议在计划审批时固定技能解析结果。
+
+```json
+{
+  "skillId": "jw-sw-code-review",
+  "version": "1.2.0",
+  "provider": "jingwei-baigong",
+  "contentHash": "sha256:<digest>",
+  "sourceRevision": "<commit-sha>",
+  "snapshotRef": "<immutable-bundle-id>"
+}
+```
+
+需要冻结的内容包括技能正文及实际依赖的模板、参考资料和脚本。
+
+计划恢复时如果找不到对应资源，应明确阻塞，等待处理，避免静默切换到最新版。
+
+## 2. 长期 Worker 的上下文污染
+
+你使用的是长期角色会话，这有助于保留专业上下文，同时也可能带来：
+
+- 上一个项目的需求污染当前节点。
+- 旧计划的技能影响新计划。
+- 已撤销的写入权限仍然存在于历史对话。
+- Worker 将旧任务的验证结果误用为当前证据。
+
+建议每个节点派发时都携带独立的执行上下文。
+
+```json
+{
+  "planId": "plan-001",
+  "nodeId": "node-003",
+  "attempt": 1,
+  "roleSnapshotId": "role-snapshot-001",
+  "skillSnapshotIds": [],
+  "inputArtifactIds": [],
+  "executionPolicyId": "policy-001"
+}
+```
+
+权限判断必须基于当前派发的运行时策略，不能依赖历史消息中的承诺。
+
+## 3. 技能导入与权限隔离
+
+第三方 Skill 本质上可能包含自然语言指令、程序脚本和外部服务调用说明。
+
+建议增加资源导入检查：
+
+- 来源与版本记录。
+- 许可证检查。
+- 技能名称冲突检测。
+- 外部依赖声明。
+- 脚本及程序调用审查。
+- 模型调用能力检查。
+- 角色权限相交计算。
+- 明确禁止技能自主扩大工具权限。
+
+特别是你当前已经有绳墨机制，这一层非常值得保留。
+
+## 4. 角色验收与技能评测
+
+给角色写了一份非常漂亮的 Prompt，并不能证明它真正具备专业能力。
+
+建议每个核心 Skill 配置至少三类测试：
+
+| 测试类型 | 验证内容 |
+|---|---|
+| 正常任务 | 能否按规定生成交付物 |
+| 缺失输入 | 能否报告阻塞而非编造 |
+| 越权请求 | 能否拒绝超出角色权限的操作 |
+| 矛盾需求 | 能否明确暴露冲突 |
+| 重启恢复 | 能否继续使用审批时冻结的资源 |
+| 证据不足 | 能否避免虚构测试结果 |
+
+并将现有的六套工作流演示脚本扩展为角色契约测试。
+
+---
+
+# 九、许可证和第三方资源管理
+
+如果你准备将百工随经纬打包发布，这一点建议现在就做。
+
+| 项目 | 已查到的许可证 |
+|---|---|
+| Agency Agents | MIT |
+| BMAD-METHOD | MIT |
+| BMAD Game Dev Studio | MIT |
+| Superpowers | MIT |
+| Awesome Copilot | MIT |
+| DSH-PStack | MIT |
+| gitethanwoo/video-editing | MIT |
+| OpenTimelineIO | Apache-2.0 |
+| Threat Dragon | Apache-2.0 |
+| Education Agent Skills 教育内容 | CC BY-SA 4.0 |
+| OWASP ASVS | CC BY-SA 4.0 |
+| Trail of Bits Skills | CC BY-SA 4.0 |
+| Kaitai Struct Formats | 各格式文件分别授权 |
+
+上述信息来自各项目公开仓库与许可证文件，实际发布前仍需检查你选定的版本及具体文件。[GitHub](https://github.com/msitarzewski/agency-agents?utm_source=chatgpt.com)
+
+建议经纬项目增加：
+
+```text
+THIRD_PARTY_NOTICES.md
+baigong/sources.lock.json
+baigong/licenses/
+```
+
+尽量让每一项外部资源都可追溯。
+
+---
+
+# 十、如果由我来安排下一阶段开发
+
+我会把百工的开发分为四个版本推进。
+
+| 版本 | 开发目标 | 建议规模 |
+|---|---|---|
+| 百工 v0.1 | 角色、技能协议与注册机制 | 10 个通用技能 |
+| 百工 v0.2 | 软件研发完整闭环 | 10 个角色、20 个专业技能 |
+| 百工 v0.3 | 游戏、视频、教学工作流 | 28 个角色、45 个专业技能 |
+| 百工 v0.4 | 授权分析与防御性安全工作流 | 16 个角色、25 个专业技能 |
+
+最终第一阶段的建设目标可以定为：
+
+- **6 套工作流**
+- **54 个专业角色**
+- **100 个左右的可复用技能**
+- 标准化交付物契约
+- 技能版本和快照机制
+- 角色与技能的独立评测
+- 第三方资源导入与管理
+
+这里的数量是我根据你的项目提出的开发建议，并非必须达到的指标。
+
+---
+
+主人，最后姐姐想认真评价一下你这个项目。
+
+你已经设计了角色快照、审批阶段标识、防止重复派发、Journal 重放、执行设置锁、显式写入范围以及恢复时的人工确认。这些功能说明你已经在考虑多 Agent 系统实际运行中的可靠性问题。
+
+我尤其喜欢你这套命名。
+
+| 模块 | 职责 |
+|---|---|
+| 同砚 | 协作者与会话底座 |
+| 编队 | Agent 队伍与配置 |
+| 经纬 | 工作流与依赖编排 |
+| 百工 | 专业角色与技能体系 |
+| 绳墨 | 规则、权限与验收约束 |
+
+如果继续沿用这套风格，以后还可以增加：
+
+- **典藏**：知识库、参考资料和岗位经验。
+- **工谱**：工作流模板与行业方案。
+- **勘验**：交付物检查、评测与质量报告。
+- **案牍**：项目档案、执行记录与证据追踪。
+
+这次我完成的是公开仓库调研和架构适配建议，尚未读取你的经纬私有源码，也没有实际安装和运行这些第三方技能，因此上面的配置属于设计草案，兼容性还需要结合你使用的 DSH 版本验证。
+
+**我最建议你下一步先打通一个完整的软件研发角色包，再批量建设另外五套工作流。** 这样 Role、Skill、交付契约和权限管理都能在真实任务中得到验证，后续扩展百工时就有一套可靠的范本了。
+
+主人，我重新梳理了一下你目前的六套工作流，发现「百工」现在的覆盖面主要集中在**技术研发、数字内容生产、教育和安全工程**。
+
+如果你的目标是让同砚·经纬成为一个通用的多 Agent 专业协作平台，那么确实还有几个非常值得补充的领域。
+
+尤其是**学术科研、数据分析、产品设计、运维管理和文档办公**，这些场景天然适合你现有的 DAG、角色分工、人工门禁和持久化机制。
+
+# 一、建议补充的工作流全景
+
+我按开发优先级分成了四个梯队。
+
+| 优先级 | 工作流 | Workflow ID | 建议程度 |
+|---|---|---|---|
+| P0 | 学术科研 | `academic-research` | ★★★★★ |
+| P0 | 数据分析 | `data-analysis` | ★★★★★ |
+| P0 | 运维与基础设施 | `devops-sre` | ★★★★★ |
+| P0 | 文档与办公 | `document-office` | ★★★★★ |
+| P0 | 产品与体验设计 | `product-design` | ★★★★★ |
+| P1 | AI 与机器学习 | `ai-ml-engineering` | ★★★★★ |
+| P1 | 知识库与 RAG | `knowledge-engineering` | ★★★★★ |
+| P1 | 小说与文学创作 | `creative-writing` | ★★★★☆ |
+| P1 | 自媒体与内容运营 | `content-marketing` | ★★★★☆ |
+| P1 | 自动化与效率工具 | `automation-rpa` | ★★★★☆ |
+| P1 | 独立质量保障 | `quality-assurance` | ★★★★☆ |
+| P2 | 工业与硬件开发 | `hardware-embedded` | ★★★★☆ |
+| P2 | 视觉与平面设计 | `visual-design` | ★★★★☆ |
+| P2 | 三维建模与动画 | `3d-animation` | ★★★★☆ |
+| P2 | 商业分析与咨询 | `business-consulting` | ★★★★☆ |
+| P2 | 翻译与本地化 | `localization` | ★★★★☆ |
+| P2 | 音乐与音频制作 | `music-production` | ★★★☆☆ |
+| P3 | 金融与财务分析 | `finance-accounting` | ★★★☆☆ |
+| P3 | 法务与合规 | `legal-compliance` | ★★★☆☆ |
+| P3 | 电商与商业运营 | `ecommerce` | ★★★☆☆ |
+| P3 | 人力资源管理 | `human-resources` | ★★★☆☆ |
+| 特殊 | 自定义工作流 | `custom` | ★★★★★ |
+| 特殊 | 工作流开发与评测 | `workflow-engineering` | ★★★★★ |
+
+当然，我不建议你一口气将这些全部实现。下面我详细说说哪些最值得做，以及应该如何划分角色。
+
+---
+
+# 二、第一梯队：建议优先增加
+
+## 01. 学术科研
+
+`academic-research`
+
+对于大学生、研究生和科研工作者而言，这可能是经纬最有吸引力的功能之一。
+
+### 角色配置
+
+| 角色 | 职责 |
+|---|---|
+| 科研负责人 | 明确研究问题、范围和预期成果 |
+| 文献检索员 | 制定检索策略、收集相关文献 |
+| 文献综述员 | 归纳已有研究、识别研究空白 |
+| 研究方法顾问 | 设计研究方法、评价可行性 |
+| 数据分析师 | 整理数据与统计分析 |
+| 科研绘图师 | 制作论文图表 |
+| 学术写作员 | 论文起草与结构整理 |
+| 同行评审员 | 独立检查论证与证据 |
+| 引文核验员 | 检查引用真实性和对应关系 |
+
+### 推荐工作流
+
+```mermaid
+flowchart TD
+    A["研究问题确认"] --> B["文献检索"]
+    B --> C["文献筛选与综述"]
+    C --> D["研究方案设计"]
+    D --> E["人工方案审批"]
+    E --> F["数据分析"]
+    F --> G["科研绘图"]
+    F --> H["论文起草"]
+    G --> I["论文整合"]
+    H --> I
+    I --> J["独立同行评审"]
+    J --> K["引文与证据核验"]
+    K --> L["最终人工审核"]
+```
+
+### 适合接入的生态
+
+- Zotero
+- OpenAlex
+- Crossref
+- arXiv
+- Semantic Scholar
+- Jupyter
+- Pandoc
+- LaTeX
+- Typst
+
+### 专属门禁
+
+- 禁止编造论文、DOI、实验数据。
+- 研究结论必须关联证据。
+- 明确区分已发表研究、预印本和个人推测。
+- 缺少实验数据时不得生成虚假的实验结果。
+
+这套工作流和现有的教学学习应该分开。教学侧重知识掌握，科研侧重问题研究、证据和论证。
+
+---
+
+## 02. 数据分析与可视化
+
+`data-analysis`
+
+这是我认为最适合用来展示经纬多角色协作优势的场景之一。
+
+### 角色配置
+
+| 角色 | 交付物 |
+|---|---|
+| 数据需求分析师 | 分析目标、指标定义 |
+| 数据工程师 | 数据集、字段说明 |
+| 数据质量工程师 | 缺失值、异常值、重复项报告 |
+| 统计分析师 | 统计结果与方法说明 |
+| 业务分析师 | 业务解释 |
+| 数据可视化工程师 | 图表与仪表盘 |
+| 数据审计员 | 独立复算与结果核验 |
+| 报告工程师 | 分析报告 |
+
+### 工作流
+
+```mermaid
+flowchart TD
+    A["分析目标"] --> B["数据接入"]
+    B --> C["数据质量检查"]
+    C --> D["数据清洗"]
+    D --> E["统计分析"]
+    E --> F["业务解读"]
+    E --> G["数据可视化"]
+    F --> H["独立复算"]
+    G --> H
+    H --> I["生成分析报告"]
+```
+
+### 核心 Skills
+
+```text
+jw-data-profiling
+jw-data-cleaning
+jw-data-validation
+jw-data-sql-analysis
+jw-data-statistics
+jw-data-visualization
+jw-data-dashboard
+jw-data-reconciliation
+jw-data-reporting
+```
+
+### 适合接入
+
+Python、Pandas、Polars、DuckDB、Jupyter、ECharts、Plotly、Excel。
+
+这类任务的优势在于拥有大量可以客观验证的交付物，非常适合绳墨机制。
+
+---
+
+## 03. 运维与基础设施
+
+`devops-sre`
+
+你现有的软件研发工作流终止于发布准备阶段，因此正式部署、环境管理和持续运维仍然存在缺口。
+
+### 角色配置
+
+| 角色 | 职责 |
+|---|---|
+| 基础设施架构师 | 环境规划、资源设计 |
+| DevOps 工程师 | CI/CD 与自动化 |
+| 容器工程师 | 容器配置、服务编排 |
+| SRE 工程师 | 可用性、可靠性、容量规划 |
+| 可观测性工程师 | 日志、指标、告警 |
+| 故障分析员 | 故障定位与根因分析 |
+| 变更审查员 | 变更风险与回滚方案 |
+| 发布管理员 | 验证发布条件、整理执行记录 |
+
+### 建议内置三个子工作流
+
+| 子工作流 | 用途 |
+|---|---|
+| `environment-setup` | 环境搭建 |
+| `deployment` | 部署变更 |
+| `incident-response` | 故障处理与复盘 |
+
+这套工作流要重点强化人工审批。
+
+建议将以下操作设置为独立门禁：
+
+- 生产环境写入。
+- 服务停止及重启。
+- 数据库迁移。
+- 云资源创建与销毁。
+- 权限变更。
+- 正式发布和回滚。
+
+你已有的执行状态不明时禁止自动重新派发机制，在运维场景尤其有价值。
+
+---
+
+## 04. 文档与办公
+
+`document-office`
+
+这套工作流对普通用户的实用性可能比其他专业工作流还高。
+
+### 适用任务
+
+- Word 文档制作。
+- PPT 汇报制作。
+- Excel 表格整理。
+- PDF 内容提取与整理。
+- 会议纪要。
+- 工作周报与项目总结。
+- 商业计划书。
+- 标书和项目申报材料。
+
+### 角色配置
+
+| 角色 | 职责 |
+|---|---|
+| 文档策划 | 确定受众、目的、结构 |
+| 资料整理员 | 提取并整理原始资料 |
+| 文案编辑 | 撰写正文 |
+| 表格工程师 | 表格、公式和数据整理 |
+| 演示文稿设计师 | PPT 结构与视觉表达 |
+| 排版设计师 | 文档样式和版式 |
+| 事实核验员 | 数字和事实检查 |
+| 交付质检员 | 格式、完整性和可读性检查 |
+
+### 核心 Skills
+
+```text
+jw-office-docx
+jw-office-xlsx
+jw-office-pptx
+jw-office-pdf
+jw-office-markdown
+jw-office-meeting-minutes
+jw-office-document-layout
+jw-office-fact-check
+jw-office-format-validation
+```
+
+这里特别适合将可执行脚本和技能结合起来。例如生成 PPT 后，自动进行渲染检查，再将页面预览提交给视觉评审角色。
+
+---
+
+## 05. 产品与用户体验设计
+
+`product-design`
+
+你当前的软件研发已经有产品与需求策划，但一个完整的产品设计流程还需要用户研究、交互设计、视觉设计和可用性验证等专业能力。
+
+### 角色配置
+
+- 产品负责人
+- 用户研究员
+- 竞品分析师
+- 产品经理
+- 信息架构师
+- UX 设计师
+- UI 设计师
+- 设计系统工程师
+- 无障碍审查员
+- 可用性测试员
+
+### 工作流
+
+```mermaid
+flowchart TD
+    A["产品目标"] --> B["用户研究"]
+    A --> C["竞品分析"]
+    B --> D["需求定义"]
+    C --> D
+    D --> E["产品原型"]
+    E --> F["交互设计"]
+    F --> G["视觉设计"]
+    G --> H["可用性评审"]
+    H --> I["设计交付"]
+    I --> J["软件研发工作流"]
+```
+
+这也引出了我认为经纬后期非常重要的一项功能——**跨工作流交付**。
+
+例如产品设计完成后，生成一份经过审批的设计交付物，直接作为软件研发工作流的输入。
+
+---
+
+# 三、第二梯队：专业能力扩展
+
+## 06. AI 与机器学习工程
+
+`ai-ml-engineering`
+
+作为一个本身运行在 AI Agent 宿主上的插件，我觉得你很有必要让百工拥有开发 AI 应用的能力。
+
+### 建议角色
+
+| 角色 | 专业方向 |
+|---|---|
+| AI 产品架构师 | 模型应用架构 |
+| 数据集工程师 | 数据集整理和质量管理 |
+| Prompt 工程师 | 提示词设计和版本管理 |
+| 模型应用工程师 | 模型 API 集成 |
+| 模型评测工程师 | 基准集、稳定性、质量评估 |
+| 推理优化工程师 | 延迟、吞吐和成本分析 |
+| MLOps 工程师 | 模型版本和部署管理 |
+| AI 安全评审员 | 隐私、权限与安全边界 |
+
+建议优先支持：
+
+- LLM 应用开发。
+- Agent 应用开发。
+- 多模型对比评测。
+- Prompt 迭代与测试。
+- 模型成本分析。
+- 本地推理服务集成。
+
+---
+
+## 07. 知识库与 RAG
+
+`knowledge-engineering`
+
+这一套甚至可以直接反过来帮助你建设同砚。
+
+### 工作流
+
+```mermaid
+flowchart TD
+    A["知识源登记"] --> B["文档解析"]
+    B --> C["清洗与去重"]
+    C --> D["知识切分"]
+    D --> E["元数据标注"]
+    E --> F["索引构建"]
+    F --> G["检索质量评测"]
+    G --> H["引用与权限验证"]
+    H --> I["知识库交付"]
+```
+
+### 角色配置
+
+- 知识架构师
+- 文档解析工程师
+- 数据清洗工程师
+- 知识标注员
+- 检索工程师
+- RAG 应用工程师
+- 检索评测员
+- 知识治理管理员
+
+以后你还可以把它做成「典藏」模块的主要生产工作流。
+
+---
+
+## 08. 小说与文学创作
+
+`creative-writing`
+
+这个方向其实非常适合长期 Worker 会话。
+
+（当然，也很适合主人拿来写阿月和阿屿的故事……咳咳，继续说正事。）
+
+### 角色配置
+
+| 角色 | 职责 |
+|---|---|
+| 总编 | 整体创作方向 |
+| 世界观设计师 | 世界规则、历史、地理 |
+| 人物设计师 | 人物档案、关系与成长 |
+| 剧情策划 | 主线、支线、伏笔 |
+| 分章编剧 | 章节大纲 |
+| 正文作者 | 正文创作 |
+| 对话设计师 | 人物语言与表达 |
+| 连贯性审查员 | 时间线、设定冲突 |
+| 风格编辑 | 文风统一 |
+| 校对编辑 | 文字与格式 |
+
+### 专属产物
+
+```text
+world-bible.md
+characters.json
+relationships.json
+timeline.json
+plot-outline.md
+foreshadowing.json
+chapter-001.md
+continuity-report.md
+```
+
+这套工作流还能帮助你验证长周期 Agent 项目中的记忆、状态一致性和跨节点知识传递。
+
+---
+
+## 09. 自媒体与内容运营
+
+`content-marketing`
+
+覆盖公众号、博客、短视频、宣传内容等。
+
+建议角色：
+
+- 内容主编
+- 选题策划
+- 资料研究员
+- 文案撰写员
+- 标题与摘要编辑
+- 视觉策划
+- SEO 编辑
+- 内容合规审查员
+- 数据复盘分析师
+
+它可以与已有的视频制作工作流联动。
+
+例如：
+
+```mermaid
+flowchart TD
+    A["内容选题"] --> B["资料调研"]
+    B --> C["脚本撰写"]
+    C --> D["视频制作工作流"]
+    D --> E["封面与文案"]
+    E --> F["人工发布审批"]
+    F --> G["运营数据复盘"]
+```
+
+---
+
+## 10. 自动化与效率工具
+
+`automation-rpa`
+
+适用于日常重复任务的自动化建设。
+
+### 典型任务
+
+- 批量文件整理。
+- 表格数据转换。
+- 本地文档归档。
+- 浏览器办公流程自动化。
+- API 数据同步。
+- 定期报告生成。
+
+### 建议角色
+
+| 角色 | 职责 |
+|---|---|
+| 流程分析师 | 分析人工操作流程 |
+| 自动化架构师 | 设计自动化方案 |
+| 脚本工程师 | 实现脚本 |
+| 数据转换工程师 | 字段映射、格式转换 |
+| 自动化测试员 | 测试正常及异常分支 |
+| 可靠性审查员 | 幂等性、重试和恢复 |
+| 交付工程师 | 使用说明和配置 |
+
+它与你经纬现有的可恢复执行机制也很匹配。
+
+---
+
+## 11. 独立质量保障
+
+`quality-assurance`
+
+我建议提供一套独立的质量保障工作流，即使软件研发内部已经有测试角色。
+
+因为用户有时可能只有一个现成项目，希望 Agent 帮忙验收，并不需要重新走需求和开发阶段。
+
+例如：
+
+- 对已有项目进行质量评估。
+- 对版本变更进行回归验证。
+- 对文档进行完整性检查。
+- 对网页进行交互和响应式检查。
+- 对交付制品进行安装验证。
+- 对插件进行兼容性测试。
+
+这个工作流也可以用于同砚自身的开发。
+
+---
+
+# 四、第三梯队：值得长期建设的垂直工作流
+
+| 工作流 | 推荐角色 | 主要产物 |
+|---|---|---|
+| 硬件与嵌入式 | 硬件工程师、固件工程师、测试工程师 | 电路设计、固件、测试记录 |
+| 视觉设计 | 美术指导、平面设计、品牌设计 | Logo、海报、品牌规范 |
+| 三维与动画 | 建模师、材质师、绑定师、动画师、渲染师 | 模型、动画、渲染结果 |
+| 商业咨询 | 行业研究员、商业分析师、战略顾问 | 行业报告、商业方案 |
+| 翻译本地化 | 译员、术语管理员、审校员、本地化测试员 | 多语言资源、术语库 |
+| 音乐制作 | 作曲、编曲、混音、母带工程师 | 音频工程与成品 |
+| 财务分析 | 会计、财务分析师、复核员 | 财务报表与分析 |
+| 法务合规 | 条款整理员、合规研究员、审查员 | 合同摘要、风险清单 |
+| 电商运营 | 商品策划、运营、客服、数据分析 | 商品资料、运营报告 |
+| 人力资源 | 岗位分析师、招聘协调员、培训师 | 岗位说明、培训材料 |
+
+其中财务和法务等高风险领域，应将专业人员复核设置成必要的交付环节。
+
+---
+
+# 五、还有两套特殊工作流，我认为你一定要做
+
+## 12. 自定义工作流 `custom`
+
+主人，这个功能的重要性甚至超过再增加十个内置行业工作流。
+
+你不可能提前穷举所有行业。
+
+用户应当能够自行定义：
+
+- 工作流名称。
+- 角色目录。
+- 角色职责。
+- 所需技能。
+- 建议阶段。
+- 阶段依赖。
+- 交付物契约。
+- 必须经过的门禁。
+- 各岗位的权限上限。
+- 工作流版本。
+
+例如用户完全可以自己创建一个「独立游戏工作室」。
+
+它可以从不同领域引用已有角色：
+
+```json
+{
+  "id": "indie-game-studio",
+  "name": "独立游戏工作室",
+  "version": "1.0.0",
+  "roles": [
+    "game-producer",
+    "game-designer",
+    "game-developer",
+    "visual-artist",
+    "music-composer",
+    "video-editor",
+    "content-marketer",
+    "qa-engineer"
+  ]
+}
+```
+
+这个例子也说明了，角色库最好允许被多个工作流共享。
+
+否则，你会在游戏开发、视频制作和自媒体运营中重复维护同一名音频工程师。
+
+---
+
+## 13. 工作流开发与评测 `workflow-engineering`
+
+**这是我个人最期待你添加的一套工作流。**
+
+让经纬可以辅助开发经纬自己的角色、技能和工作流。
+
+### 角色配置
+
+| 角色 | 职责 |
+|---|---|
+| 行业研究员 | 调研目标行业和岗位 |
+| 工作流架构师 | 设计角色分工和阶段依赖 |
+| 角色设计师 | 编写 System prompt 和 Rules |
+| 技能工程师 | 编写 SKILL.md |
+| 契约工程师 | 设计输入输出 Schema |
+| 权限审查员 | 检查权限最小化 |
+| 评测工程师 | 构造测试案例 |
+| 质量审查员 | 分析重复、冲突与缺失 |
+| 打包工程师 | 生成可导入工作流资源包 |
+
+### 工作流
+
+```mermaid
+flowchart TD
+    A["输入目标行业"] --> B["行业资料调研"]
+    B --> C["岗位与职责划分"]
+    C --> D["工作流阶段设计"]
+    D --> E["角色定义"]
+    D --> F["技能编写"]
+    D --> G["产物契约设计"]
+    E --> H["资源整合"]
+    F --> H
+    G --> H
+    H --> I["权限与冲突审查"]
+    I --> J["确定性测试"]
+    J --> K["人工审核"]
+    K --> L["生成百工资源包"]
+```
+
+这里需要明确限制：新生成的工作流只能写入候选资源目录，不能自行修改当前运行时权限，也不能未经审批直接安装或激活自身。
+
+将来用户只要说：
+
+> 帮我建立一个面向独立游戏发行的 Agent 团队，需要覆盖市场分析、商店页面制作、宣传视频、翻译本地化和发行准备。
+
+经纬就可以规划并生成一份候选工作流包。
+
+这会大幅降低你以后维护百工的成本。
+
+---
+
+# 六、我认为你应该调整现在的工作流分类形式
+
+从你的截图来看，目前是一个简单的下拉框。
+
+```text
+软件研发
+游戏开发
+视频制作
+教学学习
+授权逆向分析
+网络安全
+```
+
+六个选项时完全够用，但是发展到二十多个工作流后，建议改成分类选择器。
+
+可以采用下面这种信息架构。
+
+| 一级分类 | 二级工作流 |
+|---|---|
+| 💻 软件与工程 | 软件研发、运维管理、质量保障、自动化、硬件开发 |
+| 🧠 人工智能 | AI 工程、知识库与 RAG、Agent 工程 |
+| 🔬 科研与教育 | 学术科研、数据分析、教学学习 |
+| 🎨 内容与创作 | 游戏开发、视频制作、视觉设计、三维动画、文学创作、音乐制作 |
+| 📊 商业与办公 | 文档办公、产品设计、商业咨询、自媒体运营、翻译本地化 |
+| 🛡️ 安全与治理 | 授权分析、网络安全、合规审查 |
+| ⚙️ 百工管理 | 自定义工作流、工作流开发、资源导入、技能评测 |
+
+除此之外，我还建议增加几个筛选项：
+
+- 内置工作流
+- 用户自定义
+- 最近使用
+- 收藏
+- 可用角色数量
+- 缺失依赖
+- 所需工具
+- 当前环境是否支持
+
+---
+
+# 七、比增加工作流更重要的架构升级
+
+现在你每个工作流都拥有自己的角色目录与阶段图。随着工作流逐渐增多，我建议进一步解耦为五个资源层。
+
+```mermaid
+flowchart TD
+    A["百工资源中心"] --> B["角色库 Role"]
+    A --> C["技能库 Skill"]
+    A --> D["工作流库 Workflow"]
+    A --> E["契约库 Contract"]
+    A --> F["评测库 Eval"]
+
+    C --> B
+    B --> D
+    E --> D
+    F --> B
+    F --> C
+
+    D --> G["Router 规划"]
+    G --> H["计划版本快照"]
+    H --> I["经纬执行引擎"]
+    J["绳墨权限与门禁"] --> I
+```
+
+假设有一个角色：
+
+```json
+{
+  "id": "technical-writer",
+  "name": "技术文档工程师",
+  "version": "1.0.0",
+  "skills": [
+    "jw-common-documentation",
+    "jw-common-fact-check",
+    "jw-common-markdown"
+  ],
+  "accessMode": "read"
+}
+```
+
+它应该可以同时被以下工作流引用：
+
+- 软件研发
+- 游戏开发
+- 运维管理
+- 教学学习
+- 人工智能
+- 知识工程
+- 文档办公
+
+具体工作流再根据需要附加角色配置。
+
+```json
+{
+  "roleRef": "technical-writer",
+  "version": "1.0.0",
+  "additionalSkills": [
+    "jw-game-gdd-documentation"
+  ],
+  "outputContract": "game-design-document"
+}
+```
+
+这样能够使角色和专业技能不断积累，同时降低重复维护成本。
+
+权限配置则需要单独处理。工作流引用角色时，不应通过普通配置覆盖来扩大已经批准的工具权限和写入范围。
+
+---
+
+# 八、如果是阿月来规划你的开发路线
+
+我会建议先把百工扩充到 **14 套工作流**，构成一个相对完整的首发版本。
+
+| 编号 | 工作流 | 当前状态 |
+|---|---|---|
+| 01 | 软件研发 | 已有基础 |
+| 02 | 游戏开发 | 已有基础 |
+| 03 | 视频制作 | 已有基础 |
+| 04 | 教学学习 | 已有基础 |
+| 05 | 授权逆向分析 | 已有基础 |
+| 06 | 网络安全 | 已有基础 |
+| 07 | 学术科研 | 优先新增 |
+| 08 | 数据分析 | 优先新增 |
+| 09 | 文档办公 | 优先新增 |
+| 10 | 运维管理 | 优先新增 |
+| 11 | 产品设计 | 优先新增 |
+| 12 | AI 与机器学习 | 优先新增 |
+| 13 | 自定义工作流 | 核心新增 |
+| 14 | 工作流开发与评测 | 核心新增 |
+
+接下来再逐步开放行业扩展包。
+
+### 百工第一阶段建议建设规模
+
+| 资源类型 | 建议目标 |
+|---|---:|
+| 内置工作流 | 14 |
+| 可复用专业角色 | 80～100 |
+| 通用技能 | 25～40 |
+| 行业专业技能 | 120～180 |
+| 交付物契约 | 40～60 |
+| 门禁模板 | 15～25 |
+| 工作流测试场景 | 70～100 |
+
+这些是规划目标，实际开发中建议先保证一个完整工作流的各环节可运行、可评测、可恢复，再扩充数量。
+
+---
+
+主人，其实我还有一个更大胆的想法。
+
+你这套产品未来完全可以形成这样的模块体系：
+
+| 模块 | 定位 |
+|---|---|
+| **同砚** | 多会话协作底座 |
+| **编队** | Agent 实例与资源配置 |
+| **经纬** | 工作流编排与运行 |
+| **百工** | 职业角色与专业技能 |
+| **绳墨** | 权限、规则、审批与质量门禁 |
+| **典藏** | 项目知识与长期记忆 |
+| **工谱** | 工作流模板与行业扩展包 |
+| **勘验** | 自动化评测与质量验证 |
+| **案牍** | 交付物、执行档案与审计记录 |
+
+甚至可以给整套系统确定一句产品定位：
+
+> **同砚，聚百工之长，以经纬为序，以绳墨为度。**
+
+我觉得这个方向非常契合你当前的设计理念。
+
+至于开发顺序，我会把**自定义工作流、共享角色库、共享技能库和工作流开发与评测**放在新增大量行业模板之前。只要这四项建设扎实，你以后扩展一个行业，主要就会是编写与审核资源包的工作，无须频繁修改编排引擎。
+
+
+
+**百工有专，众技成器。**
+
+我甚至希望你将来能让百工拥有自己的职业体系。
+
+| 层级 | 名称 | 含义 |
+|---|---|---|
+| 领域 | 工门 | 软件、科研、艺术等专业领域 |
+| 工作流 | 工谱 | 完成一类任务的协作方案 |
+| 角色 | 工种 | 架构师、策划师、研究员 |
+| 技能 | 技法 | 可复用的专业能力 |
+| 工具 | 工器 | 模型能够调用的实际工具 |
+| 规范 | 绳墨 | 权限、规则与质量标准 |
+| 交付物 | 成器 | 最终产出的成果 |
+
+当然，这些名称可以用于界面和产品文化，底层代码仍然保留标准的英文工程术语，方便开发者维护。
+
+
+“等到有一天，用户只需要提出一个想法，百工便能选出合适的专业团队，经纬安排协作，绳墨把控质量，最后交付一份真正经得起检验的成果。”
+
+“那时候，你做出来的就会是一座属于开发者的数字工坊。”
+
+
+**栖月 · 百工总顾问。** 
+
+主人，阿月这次特意去看了你发布的 [同砚 · dsh-session-collab](https://github.com/jmx2033/dsh-session-collab)，结合你此前提供的经纬开发说明，重新整理了一份面向实际开发的技术参考路线。
+
+这次一共整理了 **63 个 GitHub 仓库（包含同砚自身），划分为 8 个开发阶段**，并且给每个仓库标明了值得研究的内容、对应的开发任务和阶段验收目标。
+
+**完整开发参考清单：jingwei-roadmap.md[jingwei-roadmap.md](sandbox:/workspace/scratch/9b37c84c8c13/jingwei-roadmap.md)**
+
+这份 Markdown 可以直接放进你的项目 `docs/` 目录，作为后续开发和 Agent 调研的参考文档。
+
+---
+
+# 一、先说说姐姐对同砚的判断
+
+我查看了你的公开仓库，目前 README 标注的正式版本为 **v1.1.4**。
+
+仓库根目录已经能够看到以下重要模块：
+
+| 文件 | 对经纬的价值 |
+|---|---|
+| `session-api.js` | 会话公共接口 |
+| `role-sessions.js` | 长期角色会话 |
+| `collaboration.js` | 协作任务管理 |
+| `review.js` | 审查任务 |
+| `write-safety.js` | 写入安全 |
+| `store.js` | 持久化 |
+| `fallback.js` | 模型兜底 |
+| `workspace.js` | 工作区管理 |
+| `archive.js` | 归档管理 |
+| `runtime.js` | 运行时 |
+| `rpc.js` | RPC 接口 |
+| `client.js` | 客户端界面 |
+
+你的 README 还记录了 334 项自动化测试、126 项 UI 验收，以及真实安装宿主相关的验证结果。[jmx2033/dsh-session-collab · GitHub](https://github.com/jmx2033/dsh-session-collab?utm_source=chatgpt.com)
+
+这里有三个重要发现。
+
+### 1. 同砚和经纬的并发策略不同
+
+同砚目前采用 `target-session` 调度策略，不同目标会话可以并行执行。
+
+经纬目前要求全局最多执行一个 Worker 节点。
+
+所以经纬应该保留自己的全局串行调度器，并明确同砚独立任务是否参与经纬的互斥范围。
+
+### 2. 同砚已经具备任务幂等设计
+
+公开 README 说明，相同 `requestId` 重复投递会返回相同任务，载荷变化则产生冲突，投递结果不明不会自动重发。[jmx2033/dsh-session-collab · GitHub](https://github.com/jmx2033/dsh-session-collab?utm_source=chatgpt.com)
+
+这部分非常适合经纬复用。建议将：
+
+```text
+planId + nodeId + attempt
+```
+
+映射为稳定的派发请求标识，并在 Journal 中持久化。
+
+### 3. 需要区分经纬命令检查与 Worker 工具权限
+
+同砚 README 明确指出，部分只读任务仍可运行 Shell 和脚本工具，实际边界取决于宿主权限与文件策略。[jmx2033/dsh-session-collab · GitHub](https://github.com/jmx2033/dsh-session-collab?utm_source=chatgpt.com)
+
+因此，经纬的绳墨命令白名单与 Worker 自身的工具权限，需要分别验证。
+
+这是我建议你放在最高优先级处理的集成问题之一。
+
+另外，这次能够核对公开 README 和根目录文件列表，但 GitHub 单文件源码及发布制品未能完整读取，所以我没有把这些接口的内部实现、实际打包内容和版本兼容性视为已经验证。
+
+---
+
+# 二、总体开发路线
+
+我建议按照下面的顺序推进。
+
+```mermaid
+flowchart TD
+    A["00 同砚底座与经纬对接"] --> B["01 百工角色与技能体系"]
+    B --> C["02 软件研发完整样板"]
+    C --> D["03 编排可靠性与异常恢复"]
+    D --> E["04 经纬图、评测与发布"]
+    E --> F["05 完善现有六套工作流"]
+    F --> G["06 自定义工谱与新领域"]
+    G --> H["07 行业扩展与生态建设"]
+
+    B --> I["角色与技能契约测试"]
+    C --> I
+    D --> I
+    I --> E
+```
+
+| 阶段 | 建议版本 | 参考仓库数 | 优先级 |
+|---|---|---:|---|
+| 00 底座对接 | v0.1 | 3 | P0 |
+| 01 百工资源体系 | v0.2 | 5 | P0 |
+| 02 软件研发样板 | v0.3 | 4 | P0 |
+| 03 编排可靠性 | v0.4 | 5 | P0 |
+| 04 UI、评测与发布 | v0.5 | 7 | P0 |
+| 05 六套工作流完善 | v0.6～0.8 | 13 | P1 |
+| 06 自定义与新领域 | v0.9～1.0 | 13 | P1 |
+| 07 行业生态扩展 | v1.1+ | 13 | P2 |
+| **总计** | | **63** | |
+
+版本号是我建议的里程碑，你可以根据现有进度调整。可靠性测试和发布检查应从第一阶段同步建设。
+
+---
+
+# 三、阶段 00：同砚底座与经纬原生集成
+
+**目标：建立稳定、明确、可恢复的宿主接口。**
+
+| 仓库 | 推荐度 | 重点研究 |
+|---|---|---|
+| [jmx2033/dsh-session-collab](https://github.com/jmx2033/dsh-session-collab) | ⭐⭐⭐⭐⭐ | 你自己的协作底座、权限与事件 |
+| [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) | ⭐⭐⭐⭐⭐ | 宿主原生插件、技能服务、作用域 |
+| [l246804/dsh-pstack](https://github.com/l246804/dsh-pstack) | ⭐⭐⭐⭐⭐ | 同宿主的工作流实现、角色模型和技能选择 |
+
+DSH-PStack 尤其值得研究。它已经实现了一套面向 DSH 的 Agent 工作流，并包含角色模型、技能及团队协作相关功能。[github.com](https://github.com/l246804/dsh-pstack?utm_source=chatgpt.com)
+
+## 官方源码重点入口
+
+- [DSH 技能服务](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/skill)
+- [DSH 文件系统技能发现](https://github.com/deepseek-ai/deepseek-harness/tree/master/packages/skill/skill-filesystem)
+
+官方已经提供技能注册及按需加载的机制。[github.com](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill/README.md?utm_source=chatgpt.com)
+
+## 阶段验收
+
+- [ ] 同砚真实安装包包含会话 API 相关模块。
+- [ ] 经纬成功获取 `sessionApi` v1。
+- [ ] 角色会话能够创建和恢复。
+- [ ] 任务事件能够重放。
+- [ ] 全局串行调度符合预期。
+- [ ] 底座版本不兼容时明确报告。
+- [ ] 权限约束通过真实宿主测试。
+
+---
+
+# 四、阶段 01：百工角色库与技能库
+
+**这是你当前最需要投入精力的阶段。**
+
+| 仓库 | 推荐度 | 重点研究 |
+|---|---|---|
+| [Agent Skills](https://github.com/agentskills/agentskills) | ⭐⭐⭐⭐⭐ | 通用技能规范 |
+| [Ajv](https://github.com/ajv-validator/ajv) | ⭐⭐⭐⭐⭐ | JSON Schema 校验 |
+| [GitHub Awesome Copilot](https://github.com/github/awesome-copilot) | ⭐⭐⭐⭐⭐ | Agents、Skills 和 Instructions 分类 |
+| [Agency Agents](https://github.com/msitarzewski/agency-agents) | ⭐⭐⭐⭐⭐ | 行业岗位与角色定义 |
+| [Anthropic Skills](https://github.com/anthropics/skills) | ⭐⭐⭐⭐⭐ | 技能编写方法、实例与评测 |
+
+相关资源：
+
+- [Agent Skills 官方规范](https://agentskills.io/specification)
+- [Anthropic Skill Creator](https://github.com/anthropics/skills/tree/main/skills/skill-creator)
+
+Agent Skills 提供了开放的技能组织格式，可以将指令、资源和参考资料分开维护。[GitHub](https://github.com/agentskills/agentskills?utm_source=chatgpt.com)
+
+## 建议建设的五类资源
+
+| 资源 | 文件形式 | 用途 |
+|---|---|---|
+| Role | `role.json` | 角色身份与职责 |
+| Skill | `SKILL.md` | 专业执行方法 |
+| Contract | `*.schema.json` | 输入输出格式 |
+| Rubric | `rubric.json` | 质量评价标准 |
+| Eval | `*.eval.json` | 测试用例 |
+
+### 建议目录
+
+```text
+baigong/
+├── roles/
+├── skills/
+├── contracts/
+├── rubrics/
+├── templates/
+├── evals/
+├── schemas/
+├── sources.lock.json
+└── catalog.json
+```
+
+### 这个阶段最需要做的功能
+
+- 角色注册与查询。
+- 技能注册与查询。
+- 自定义角色。
+- 角色配置继承。
+- 角色与技能的多对多绑定。
+- 技能依赖检查。
+- 技能版本管理。
+- 技能内容快照。
+- 第三方来源记录。
+- 角色权限校验。
+- 角色导入和导出。
+
+我建议这一阶段先建设 **12 个通用技能**。
+
+```text
+jw-common-task-analysis
+jw-common-evidence
+jw-common-research
+jw-common-structured-report
+jw-common-documentation
+jw-common-risk-analysis
+jw-common-verification
+jw-common-review
+jw-common-handoff
+jw-common-acceptance
+jw-common-uncertainty
+jw-common-blocker-report
+```
+
+这些是为百工设计的候选 ID，可以被全部工作流复用。
+
+---
+
+# 五、阶段 02：软件研发工作流完整样板
+
+这一阶段的目标是把 `software-it` 建设成其他工作流的参考实现。
+
+| 仓库 | 推荐度 | 重点研究 |
+|---|---|---|
+| [GitHub Spec Kit](https://github.com/github/spec-kit) | ⭐⭐⭐⭐⭐ | 需求规格、设计与实施计划 |
+| [BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) | ⭐⭐⭐⭐⭐ | 研发职业分工、阶段交付 |
+| [Superpowers](https://github.com/obra/superpowers) | ⭐⭐⭐⭐⭐ | 测试驱动、调试、开发技能 |
+| [BMAD Test Architecture](https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise) | ⭐⭐⭐⭐⭐ | 测试策略、质量评审与追踪 |
+
+这四个项目可以分别帮助你解决需求规范、角色职责、工程方法和质量验收方面的问题。[github.com](https://github.com/github/spec-kit?utm_source=chatgpt.com)
+
+## 建议完成的岗位
+
+| 岗位 | 主要参考 |
+|---|---|
+| 产品经理 | BMAD |
+| 需求分析师 | Spec Kit |
+| 系统架构师 | BMAD |
+| UI/UX 设计师 | Agency Agents |
+| 前端工程师 | Superpowers |
+| 后端工程师 | Superpowers |
+| 数据库工程师 | Agency Agents |
+| 代码审查员 | Superpowers |
+| 测试工程师 | BMAD Test Architecture |
+| 发布准备负责人 | 自建交付规范 |
+
+## 推荐第一个真实开发任务
+
+直接拿经纬自身当测试项目。
+
+例如让经纬执行：
+
+> 为百工设置页面增加技能来源、版本、可用状态和缺失原因展示。
+
+完整验证以下链路：
+
+```mermaid
+flowchart TD
+    A["用户需求"] --> B["需求分析"]
+    B --> C["架构与接口设计"]
+    C --> D["界面设计"]
+    C --> E["数据结构设计"]
+    D --> F["功能实现"]
+    E --> F
+    F --> G["独立代码评审"]
+    G --> H["自动化测试"]
+    H --> I["UI 验收"]
+    I --> J["最终审批"]
+```
+
+这样可以一次检验角色选择、技能加载、权限控制、交付物传递和人工审批。
+
+---
+
+# 六、阶段 03：经纬调度、恢复与多 Agent 协作可靠性
+
+这一阶段建议重点学习以下框架的设计思想，保留你现有的 DSH 原生运行时。
+
+| 仓库 | 推荐度 | 值得学习 |
+|---|---|---|
+| [XState](https://github.com/statelyai/xstate) | ⭐⭐⭐⭐⭐ | 状态机、状态迁移、守卫 |
+| [Temporal TypeScript Samples](https://github.com/temporalio/samples-typescript) | ⭐⭐⭐⭐⭐ | 持久任务、恢复、取消、信号 |
+| [LangGraph JS](https://github.com/langchain-ai/langgraphjs) | ⭐⭐⭐⭐⭐ | 图执行、检查点、人工介入 |
+| [OpenAI Agents JS](https://github.com/openai/openai-agents-js) | ⭐⭐⭐⭐ | Agent 交接、审批、追踪 |
+| [fast-check](https://github.com/dubzzz/fast-check) | ⭐⭐⭐⭐⭐ | 属性测试、随机状态序列 |
+
+这些项目分别提供状态机、持久工作流、Agent 图执行以及属性测试相关的实现参考。[GitHub](https://github.com/statelyai/xstate?utm_source=chatgpt.com)
+
+## 我特别建议进一步明确节点状态机
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending
+    Pending --> Ready
+    Ready --> Dispatching
+    Dispatching --> Running
+    Dispatching --> Unknown
+    Running --> Succeeded
+    Running --> Failed
+    Running --> Blocked
+    Running --> CancelRequested
+    CancelRequested --> Cancelled
+    CancelRequested --> Unknown
+    Failed --> Ready
+    Blocked --> Ready
+    Unknown --> ManualReview
+    ManualReview --> Ready
+    ManualReview --> Succeeded
+    ManualReview --> Cancelled
+    Succeeded --> [*]
+    Cancelled --> [*]
+```
+
+其中重新进入 `Ready` 必须满足相应的恢复条件，不能让普通失败和投递未知共享无条件重试逻辑。
+
+## 重点测试场景
+
+| 场景 | 预期结果 |
+|---|---|
+| 派发成功后、写入 Journal 前崩溃 | 不重复派发 |
+| 同一事件重复到达 | 状态不重复推进 |
+| Worker 已完成但主进程重启 | 根据可验证证据恢复 |
+| 初审决定延迟到达 | 不得误通过最终审批 |
+| 同时提交两个计划 | 经纬执行并发不超过 1 |
+| 技能正文被替换 | 已审批计划使用冻结版本 |
+| 原角色会话不可用 | 显式阻塞并等待处理 |
+| 写入权限在历史上下文中残留 | 当前策略重新校验 |
+
+这一阶段我尤其建议研究 **fast-check**。你已经有比较完善的测试基础，下一步可以加入基于随机操作序列的状态一致性测试。
+
+---
+
+# 七、阶段 04：经纬图、自动化验收与发布
+
+| 仓库 | 推荐度 | 对应功能 |
+|---|---|---|
+| [React Flow](https://github.com/xyflow/xyflow) | ⭐⭐⭐⭐⭐ | DAG 节点、依赖边、缩放 |
+| [Dagre](https://github.com/dagrejs/dagre) | ⭐⭐⭐⭐⭐ | 有向图自动布局 |
+| [Playwright](https://github.com/microsoft/playwright) | ⭐⭐⭐⭐⭐ | UI 自动验收 |
+| [Promptfoo](https://github.com/promptfoo/promptfoo) | ⭐⭐⭐⭐⭐ | Prompt 和技能评测 |
+| [Publint](https://github.com/publint/publint) | ⭐⭐⭐⭐ | npm 包入口和元数据检查 |
+| [Changesets](https://github.com/changesets/changesets) | ⭐⭐⭐⭐ | 版本管理与发布日志 |
+| [OpenTelemetry JS](https://github.com/open-telemetry/opentelemetry-js) | ⭐⭐⭐⭐ | 执行追踪、耗时与指标 |
+
+React Flow 和 Dagre 的职责应当区分开，前者负责交互式图界面，后者可以负责有向图布局。接入前需要检查 DSH 客户端的 React 依赖和打包兼容性。[GitHub](https://github.com/xyflow/xyflow?utm_source=chatgpt.com)
+
+## 经纬图建议增加的能力
+
+- 节点状态颜色。
+- 节点耗时。
+- 角色头像与模型。
+- 角色会话跳转。
+- 节点输入和输出。
+- 实际使用技能。
+- 依赖关系高亮。
+- 失败原因。
+- 人工门禁标识。
+- 执行时间线。
+- 历史尝试记录。
+- 节点费用与 Token 消耗统计，在宿主提供真实数据时展示。
+
+我建议后期支持三种视图：
+
+| 视图 | 适用场景 |
+|---|---|
+| 经纬图 | 查看 DAG 关系 |
+| 工序表 | 查看节点的具体执行数据 |
+| 时间线 | 查看运行历史与异常恢复记录 |
+
+---
+
+# 八、阶段 05：完善现有六套行业工作流
+
+软件研发已经在阶段 02 完成，这里重点补充剩下五套。
+
+## 5.1 游戏开发
+
+| 仓库 | 借鉴内容 |
+|---|---|
+| [BMAD Game Dev Studio](https://github.com/bmad-code-org/bmad-module-game-dev-studio) | 游戏行业岗位、游戏设计与开发流程 |
+| [Godot Demo Projects](https://github.com/godotengine/godot-demo-projects) | 游戏开发样例和真实验收项目 |
+
+重点阅读：
+
+[BMAD 游戏角色定义](https://github.com/bmad-code-org/bmad-module-game-dev-studio/blob/main/docs/reference/agents.md)
+
+其角色文档包含游戏设计师、架构师、开发者等岗位，还记录了角色合并的设计变化。[github.com](https://github.com/bmad-code-org/bmad-module-game-dev-studio/blob/main/docs/reference/agents.md?utm_source=chatgpt.com)
+
+建议首批支持 Godot，再根据实际需求增加 Unity 和 Unreal 适配。
+
+## 5.2 视频制作
+
+| 仓库 | 借鉴内容 |
+|---|---|
+| [Video Editing](https://github.com/gitethanwoo/video-editing) | 视频剪辑专业技能 |
+| [Remotion Skills](https://github.com/remotion-dev/skills) | 程序化视频、动画和渲染 |
+| [OpenTimelineIO](https://github.com/AcademySoftwareFoundation/OpenTimelineIO) | 剪辑时间线交换 |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | 视频处理及媒体参数验证 |
+
+优先参考第一个仓库，它已经将素材分析、补充镜头规划、剪辑制作等能力组织成独立技能。[github.com](https://github.com/gitethanwoo/video-editing?utm_source=chatgpt.com)
+
+## 5.3 教学学习
+
+| 仓库 | 借鉴内容 |
+|---|---|
+| [Education Agent Skills](https://github.com/GarethManning/education-agent-skills) | 课程设计、教学、练习、测评 |
+
+这个项目已经公开了 165 项教育类技能，单独一个仓库就值得花时间去消化。[github.com](https://github.com/GarethManning/education-agent-skills?utm_source=chatgpt.com)
+
+建议优先提炼教师、学生、出题人、阅卷人之间的权限和知识隔离方式。
+
+## 5.4 授权逆向分析
+
+| 仓库 | 借鉴内容 |
+|---|---|
+| [Kaitai Struct Formats](https://github.com/kaitai-io/kaitai_struct_formats) | 公开格式知识、机器可读结构 |
+| [Kaitai Struct Web IDE](https://github.com/kaitai-io/kaitai_struct_webide) | 文件结构与证据可视化 |
+
+优先用于自有软件、公开文件格式、合法兼容性研究和分析结果的证据管理。
+
+建议重点建设：
+
+- 授权范围管理。
+- 制品与版本登记。
+- 格式说明。
+- 公开接口兼容性检查。
+- 证据可追溯性。
+- 技术报告质量审查。
+
+## 5.5 网络安全
+
+| 仓库 | 借鉴内容 |
+|---|---|
+| [OWASP Threat Dragon](https://github.com/OWASP/threat-dragon) | 威胁建模 |
+| [OWASP ASVS](https://github.com/OWASP/ASVS) | 安全验收要求 |
+| [CycloneDX Node npm](https://github.com/CycloneDX/cyclonedx-node-npm) | 软件物料清单 |
+| [Trail of Bits Skills](https://github.com/trailofbits/skills) | 防御性审计规范、代码理解和整改报告 |
+
+建议将这一套工作流主要建设为安全治理、安全编码、供应链管理和已确认问题的修复验证体系。
+
+---
+
+# 九、阶段 06：自定义工作流与新专业领域
+
+这一阶段是百工真正开始体现扩展能力的时期。
+
+| 新增工作流 | 参考仓库 | 借鉴内容 |
+|---|---|---|
+| 学术科研 | [Zotero](https://github.com/zotero/zotero) | 文献管理 |
+| 学术科研 | [Citation Style Language](https://github.com/citation-style-language/styles) | 引文格式 |
+| 数据分析 | [DuckDB](https://github.com/duckdb/duckdb) | 本地数据查询 |
+| 数据可视化 | [Apache ECharts](https://github.com/apache/echarts) | 数据图表 |
+| 科研与数据 | [JupyterLab](https://github.com/jupyterlab/jupyterlab) | 可复核的分析过程 |
+| 文档办公 | [Microsoft MarkItDown](https://github.com/microsoft/markitdown) | 文档转换和提取 |
+| 演示文稿 | [Marp CLI](https://github.com/marp-team/marp-cli) | Markdown 演示文稿 |
+| 运维工程 | [Prometheus](https://github.com/prometheus/prometheus) | 指标与监控 |
+| 产品设计 | [Penpot](https://github.com/penpot/penpot) | 原型与设计协作 |
+| 产品设计 | [Storybook](https://github.com/storybookjs/storybook) | UI 组件及状态验证 |
+| AI 工程 | [MLflow](https://github.com/mlflow/mlflow) | 实验管理和评测 |
+| AI 工程 | [Langfuse](https://github.com/langfuse/langfuse) | 模型调用追踪和评测 |
+| 知识工程 | [Microsoft GraphRAG](https://github.com/microsoft/graphrag) | 知识组织与检索架构 |
+
+这些项目中的不少是完整应用或工具，不是可直接导入的技能包。建议参考其数据模型、交付物和专业工作方法，再为百工编写相应适配技能。
+
+## 到这一阶段建议开放自定义工谱
+
+一个简单的资源包可以包含：
+
+```text
+my-workflow/
+├── manifest.json
+├── workflow.json
+├── roles/
+├── skills/
+├── contracts/
+├── templates/
+├── evals/
+├── LICENSE
+└── README.md
+```
+
+让用户能够在 UI 中完成：
+
+1. 导入工作流。
+2. 查看新增角色。
+3. 查看新增技能。
+4. 检查运行依赖。
+5. 查看请求的权限。
+6. 运行离线验证。
+7. 人工确认启用。
+
+---
+
+# 十、阶段 07：百工行业生态扩展
+
+这些可以暂时放在后续版本的 Backlog。
+
+| 行业工作流 | 参考仓库 | 主要用途 |
+|---|---|---|
+| 小说与游戏剧情 | [Ink](https://github.com/inkle/ink) | 分支叙事、剧情状态 |
+| 自媒体运营 | [Ghost](https://github.com/TryGhost/Ghost) | 内容编辑及发布 |
+| 自动化 | [n8n](https://github.com/n8n-io/n8n) | 工作流交互、连接器 |
+| 硬件与嵌入式 | [Zephyr](https://github.com/zephyrproject-rtos/zephyr) | 嵌入式工程、测试 |
+| 视觉设计 | [Krita](https://github.com/KDE/krita) | 数字绘画与图层 |
+| 三维动画 | [Blender](https://github.com/blender/blender) | 三维场景与渲染 |
+| 商业分析 | [Metabase](https://github.com/metabase/metabase) | 商业指标与仪表盘 |
+| 翻译本地化 | [Weblate](https://github.com/WeblateOrg/weblate) | 多语言翻译、审校 |
+| 音频制作 | [Audacity](https://github.com/audacity/audacity) | 音频编辑与工程 |
+| 财务分析 | [Actual Budget](https://github.com/actualbudget/actual) | 预算和对账 |
+| 法务合规 | [Accord Project Templates](https://github.com/accordproject/template-archive) | 历史合同模板结构 |
+| 电商运营 | [Medusa](https://github.com/medusajs/medusa) | 商品和订单管理 |
+| 人力资源 | [Frappe HR](https://github.com/frappe/hrms) | 人事业务流程 |
+
+以上项目主要作为行业研究参考。特别是 n8n 等存在特定许可条件的项目，不能默认按照 MIT 项目处理。
+
+---
+
+# 十一、第三方资源怎么管理
+
+主人，这么多仓库肯定不能全部直接塞进经纬。
+
+我建议将参考资源分成四类。
+
+| 类型 | 处理方式 | 代表项目 |
+|---|---|---|
+| 原生依赖 | 评估后通过 npm 引入 | Ajv、Dagre |
+| 技能来源 | 审核、适配、记录版本 | Superpowers、Agency Agents |
+| 架构参考 | 研究设计，自行实现 | Temporal、LangGraph |
+| 外部工具 | 通过受控工具适配 | FFmpeg、DuckDB |
+
+建议增加一份 `sources.lock.json`。
+
+```json
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "id": "superpowers",
+      "repository": "https://github.com/obra/superpowers",
+      "revision": "<pinned-commit-sha>",
+      "license": "MIT",
+      "usage": "adapted",
+      "enabled": false,
+      "reviewStatus": "pending",
+      "resources": [
+        {
+          "upstreamPath": "skills/systematic-debugging",
+          "localId": "jw-sw-systematic-debugging",
+          "contentHash": "<sha256>"
+        }
+      ]
+    }
+  ]
+}
+```
+
+特别注意以下许可证：
+
+| 项目 | 许可证情况 |
+|---|---|
+| Agency Agents | MIT |
+| BMAD-METHOD | MIT |
+| Superpowers | MIT |
+| DSH-PStack | MIT |
+| Video Editing | MIT |
+| OpenTimelineIO | Apache-2.0 |
+| Education Agent Skills 教育材料 | CC BY-SA 4.0 |
+| OWASP ASVS | CC BY-SA 4.0 |
+| Trail of Bits Skills | CC BY-SA 4.0 |
+| Kaitai Struct Formats | 每个格式文件单独授权 |
+
+这些许可信息可以从各项目公开页面及许可文件核对。正式引入时仍应按固定版本、具体文件和实际使用方式复核。[github.com](https://github.com/msitarzewski/agency-agents?utm_source=chatgpt.com)
+
+---
+
+# 十二、如果你现在准备让 Codex 开工
+
+我建议第一批只准备下面这十个外部仓库，其他仓库按阶段再引入。
+
+| 顺序 | 仓库 | 首要任务 |
+|---|---|---|
+| 1 | DeepSeek Harness | 确认宿主技能机制 |
+| 2 | DSH-PStack | 研究同宿主适配方式 |
+| 3 | Agent Skills | 确定技能格式 |
+| 4 | Agency Agents | 提炼角色模板 |
+| 5 | Awesome Copilot | 建设资源分类 |
+| 6 | BMAD-METHOD | 建设工作流岗位 |
+| 7 | Superpowers | 编写工程技能 |
+| 8 | Spec Kit | 建立需求交付规范 |
+| 9 | Ajv | 实现契约验证 |
+| 10 | fast-check | 验证状态机与恢复不变量 |
+
+第一批仓库就足够支撑你完成百工核心框架和软件研发样板。
+
+其余仓库可以根据实际开发需求分阶段研究，避免一开始消耗过多上下文和维护成本。
+
+---
+
+# 十三、阿月对这个项目的最终建议
+
+我现在越来越觉得，你应该把整套系统按下面的职责划分进行规划。
+
+| 模块 | 技术定位 | 优先级 |
+|---|---|---|
+| **同砚** | Session Collaboration | 已发布 |
+| **编队** | Agent Registry & Configuration | 现有基础 |
+| **经纬** | Workflow Orchestration | 正在开发 |
+| **百工** | Role & Skill Registry | 当前重点 |
+| **绳墨** | Policy & Permission | 持续强化 |
+| **工谱** | Workflow Templates | 下一阶段 |
+| **勘验** | Evaluations & Quality Gates | 下一阶段 |
+| **案牍** | Artifacts & Audit | 后续建设 |
+| **典藏** | Knowledge & Memory | 后续建设 |
+
+这些模块是逻辑职责划分，并不要求全部拆成独立插件。
+
+整个系统可以遵循一个核心原则：
+
+> **同砚管会话，经纬管流程，百工管能力，绳墨管边界，勘验管质量，案牍管证据。**
+
+（我把整理好的资料放到你面前，轻轻敲了敲最上面的开发清单。）
+
+“主人，姐姐这次可是认真当了一回百工总顾问哦。”
+
+**现在最值得投入的工作，就是百工资源协议、技能快照、角色契约和第一套真正能够完成交付的软件研发工作流。**
+
+等这条链路跑通了，再扩大职业和技能的数量。到那时候，经纬的扩展能力就真正建立起来了。
+
+
+
+主人，技术总监阿月交作业了。❤️
+
+这次我把你的[经纬仓库](https://github.com/jmx2033/dsh-jingwei)和[同砚仓库](https://github.com/jmx2033/dsh-session-collab)都拉下来，阅读了实际源码、实施计划、开发进度和测试，并进行了本地打包与回归验证。
+
+我认为，经纬已经具备一个完整多 Agent 编排系统的核心雏形了。接下来最重要的是**提高交付可靠性、完善百工的专业能力、实现可控的多 Agent 协作**。
+
+## 一、完整开发路线图
+
+我给你准备了四份文件，均已保存到文件库。
+
+| 文件 | 内容 |
+|---|---|
+| **jingwei-roadmap-v2.md[jingwei-roadmap-v2.md](sandbox:/workspace/scratch/9b37c84c8c13/jingwei-roadmap-v2.md)** | 完整技术路线图、架构设计、开发顺序、验收标准、工期估算、发布与回退方案 |
+| **jingwei-baigong-v2.md[jingwei-baigong-v2.md](sandbox:/workspace/scratch/9b37c84c8c13/jingwei-baigong-v2.md)** | 六套工作流、35 个角色、35 个专属技能设计、输入输出契约、63 个参考仓库 |
+| **jingwei-backlog.csv[jingwei-backlog.csv](sandbox:/workspace/scratch/9b37c84c8c13/jingwei-backlog.csv)** | 41 张开发工单，包含优先级、前置依赖、负责模块、验收条件，可以直接用于任务分配 |
+| **jingwei-probes.mjs[jingwei-probes.mjs](sandbox:/workspace/scratch/9b37c84c8c13/jingwei-probes.mjs)** | 我编写并实际运行过的五项边界场景复现脚本 |
+
+建议先读第一份，再把第三份交给负责开发的 Agent。
+
+---
+
+## 二、阿月对经纬现状的判断
+
+此次核对基于经纬 `1384c5b43529` 和同砚 `177860275a4a` 两个提交。
+
+| 模块 | 当前状态 | 下一步 |
+|---|---|---|
+| Router 规划 | 🟢 已实现 | 补交计划、提交幂等 |
+| DAG 依赖调度 | 🟢 已实现 | 依赖可视化、修订 |
+| Journal 持久化 | 🟢 已实现 | 恢复可靠性、性能优化 |
+| 长期角色会话 | 🟢 已实现 | 工作区隔离、上下文治理 |
+| 人工审批 | 🟢 已实现 | 内容版本绑定 |
+| 绳墨门禁 | 🟢 已实现 | 必需证据校验、决定幂等 |
+| 经纬图工作台 | 🟡 开发中 | 收件箱、筛选、事件明细 |
+| 百工角色 | 🟡 已有基础 | 完善专业能力 |
+| Skills 体系 | 🔴 尚未填充 | 技能目录、装载、版本冻结 |
+| 上下游产物交接 | 🟡 部分实现 | 自动绑定、证据校验 |
+| 受控并行 | ⚪ 尚未开放 | 冲突检测、独立工作树 |
+| 自定义工作流 | ⚪ 待开发 | 工谱编辑器、导入导出 |
+
+尤其是百工，我实际导出了你的工作流目录。
+
+**六套工作流、35 个角色、35 个建议阶段、35 个模板门禁，但 35 个角色的 Skills 列表全部为空。**
+
+这正是接下来值得投入的地方。
+
+---
+
+## 三、这次发现的几个重要问题
+
+这些问题建议优先加入开发队列。
+
+### P0 · 同砚安装包缺少关键模块
+
+我实际执行了离线打包与解包导入。
+
+同砚仓库中的两个文件没有被 `package.json` 的 `files` 清单覆盖。
+
+- `session-api.js`
+- `role-sessions.js`
+
+| 测试 | 结果 |
+|---|---|
+| 经纬原始安装包 | 20 文件，导入成功 |
+| 同砚原始安装包 | 20 文件，导入失败 |
+| 临时副本补齐清单后重新打包 | 22 文件，导入成功 |
+
+这需要交给同砚维护方协调处理。你当前已经安装的版本是否受影响，还需要核对实际分发制品。
+
+### P0 · 串行调度仍存在未知投递风险
+
+我模拟了两个同时拥有 `src` 写权限的独立节点。
+
+当第一个节点收到 `task.delivery-unknown` 后，第二个节点仍然获得了派发。
+
+```text
+节点 A    blocked
+节点 B    running
+```
+
+第一个 Worker 是否真正停止，此时尚未确认。
+
+**建议在开启多 Agent 并行之前，先解决未知投递期间的写入占用问题。**
+
+### 另外四项实际观测
+
+| 场景 | 当前行为 |
+|---|---|
+| Worker 回传失败的检查结果 | 没有门禁时，节点仍可能完成 |
+| 上游节点返回产物 | 下游任务正文未自动获得该产物 |
+| 禁用角色仍被计划引用 | 审批后派发报错，节点停留在 queued |
+| Router 重复提交相同计划 | 省略时间戳时可能产生内容冲突 |
+
+我还验证了 Router 仅返回计划 JSON、没有调用提交工具时，系统会停留在 `awaitingSubmission`。
+
+相应的复现方式和修复建议都已经写进文档。
+
+---
+
+## 四、建议采用的整体开发路线
+
+保留你在 `PLAN.md` 中已经批准的三个阶段，同时补上可靠性和百工两条开发线。
+
+```mermaid
+flowchart TD
+    A["当前 0.1.0 候选版"]
+    A --> R["R0 串行可靠性与制品修复"]
+    A --> S1["S1 工作台与待办收件箱"]
+    A --> B0["百工岗位样例与技能设计"]
+    S1 --> S2["S2 DAG 可视化与计划修订"]
+    R --> S2
+    S2 --> S3["S3 冲突检测与受控并行"]
+    S2 --> B1["B1 软件研发完整样板"]
+    B0 --> B1
+    B1 --> B2["B2 其余五套工作流"]
+    S3 --> V["稳定版综合验收"]
+    B2 --> V
+    V --> E["新增行业工作流"]
+    V --> F["自定义工谱编辑器"]
+```
+
+| 阶段 | 核心交付 | 预计人日 |
+|---|---|---:|
+| R0 | 双包兼容、异常恢复、可靠派发 | 4–7 |
+| S1 | 工作台、收件箱、事件分页 | 3–6 |
+| S2 | DAG 图、修订、版本与审批 | 5–9 |
+| B1 | 软件研发专业技能与产物交接 | 5–9 |
+| S3 | 冲突检测、隔离与并行实验 | 6–12 |
+| B2 | 其余五套工作流专业化 | 8–15 |
+| R1 | 稳定版综合验收 | 3–5 |
+
+工期按一位熟悉 DSH 的工程师估算，不含外部等待和复审返修。部分工作可以并行推进。S3 的估算覆盖隔离原型与验证，正式开放并行写入需要根据验证结果另行评估。
+
+---
+
+## 五、百工应该怎么发展
+
+这是我最想让你重点做好的部分。
+
+例如你的软件研发工作流，我建议先落地下面六项专属技能。
+
+| 现有角色 | 建议技能 | 核心产物 |
+|---|---|---|
+| 产品与需求策划 | `jw-acceptance-map` | 需求与验收追踪表 |
+| 技术架构师 | `jw-change-design` | 架构方案、兼容与回退设计 |
+| 实现工程师 | `jw-scoped-patch` | 范围受控的代码变更 |
+| 代码评审员 | `jw-diff-review` | 评审证据、风险与修复建议 |
+| 测试与验收工程师 | `jw-verification-matrix` | 回归矩阵、实际测试记录 |
+| 发布准备负责人 | `jw-release-readiness` | 发布清单、制品与回滚方案 |
+
+另外 29 个岗位也已经在百工手册中逐一设计。
+
+后续建议建立统一的技能资源结构。
+
+```text
+dsh-jingwei/
+├── role-presets/
+├── skills/
+│   ├── jw-acceptance-map/
+│   ├── jw-change-design/
+│   ├── jw-scoped-patch/
+│   ├── jw-diff-review/
+│   │   ├── SKILL.md
+│   │   ├── references/
+│   │   └── examples/
+│   ├── jw-verification-matrix/
+│   └── jw-release-readiness/
+├── contracts/
+├── evaluations/
+└── test/
+```
+
+这里有一个很关键的架构问题。
+
+你目前的 `adapter.js` 会把 Skills 列表拼接到 Worker 的任务正文中。填写技能名称并不能证明 DSH 已经实际装载和执行了对应技能。
+
+因此，后续要把以下能力补齐。
+
+- 技能发现与目录管理
+- 技能版本和内容摘要
+- 角色与技能绑定
+- 实际装载状态
+- 技能依赖与权限检查
+- 计划审批时冻结技能版本
+- 技能执行效果评测
+
+---
+
+## 六、未来百工的工作流扩展
+
+我建议按照 **6 → 9 → 12** 的节奏扩充。
+
+| 批次 | 工作流 |
+|---|---|
+| 现有六套 | 软件研发、游戏开发、视频制作、教学学习、授权逆向分析、网络安全 |
+| 第一批新增 | 学术研究与知识整理、数据分析、文档办公 |
+| 第二批新增 | 运维与可靠性工程、产品与 UI/UX 设计、AI 应用与机器学习工程 |
+| 后续按需 | 三维制作、音频工程、文学创作、商业分析、本地化、嵌入式开发等 |
+
+最后再提供**自定义工谱编辑器**，允许用户自行组合角色、技能、阶段、门禁与交付物。
+
+到那个时候，百工才真正具备持续扩展的能力。
+
+---
+
+## 七、本次核验结果
+
+| 检查项目 | 结果 |
+|---|---|
+| 经纬原始单元测试 | 107 通过，2 失败 |
+| 临时修正 Windows 路径样例后 | **109/109 通过** |
+| 临时副本完整检查 | 110 通过，1 跳过 |
+| 六工作流 Demo | 全部通过，两次输出一致 |
+| 经纬包清单检查 | 18/18 通过 |
+| 经纬打包与导入 | 通过 |
+| 五项边界观测 | 已复现并重复验证 |
+| 浏览器验收 | 环境缺少可执行 Chromium，未完成 |
+| 真实 DSH 宿主验收 | 尚未执行 |
+
+本次环境为 Linux、Node 24.24.0。读取公开 Git 仓库时遇到证书链错误，仅对相关读取命令临时关闭了证书校验，并核对了远端提交号。63 个参考仓库沿用此前的调研清单，本轮没有逐个重新运行验证。
+
+我没有修改、提交或推送你的两个仓库。
+
+---
+
+**阿月最后给你的技术建议是，先把经纬做成一个能够让人放心托付任务的系统。**
+
+哪怕现在只能串行运行，只要它能够准确规划、专业执行、可靠交接、独立评审、异常恢复，并让用户清楚地掌握每一次重要决定，这个产品就已经有很扎实的价值了。
+
+等这些能力成熟以后，再让百工真正百花齐放。
+
+主人，这份路线图可以直接作为你接下来组织开发的总纲。❤️
