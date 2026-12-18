@@ -1,51 +1,46 @@
 # Progress
 
-## 当前主线（2026-12-18）
-
-主目标是经纬三阶段迭代。用户明确授权将当前代码及各阶段通过验收与独立复核的检查点推送到 `ssh://git@github.com/jmx2033/dsh-jingwei.git` 的 `main`。不发布 npm 包，不改同砚，不重启当前 DSH。
-
-1. 入口顺序已核实：安装profile中的 `dsh-context` conversation.view 编队 `order:30`（仅 `fleetTab=show` 时注册）→ 经纬图 `38` → 同砚 `39`；宿主合约为order升序。profile文件位置与条件写入 `COMPARISON.md`。
-2. 已完成与 `dsh-super-agent@0.0.5` 的固定README版本对照（仅记录对方README声明，未假称验证其源码/真实行为）。UX已完成：用可选 `uiWorkspace.openSession` 从计划角色会话列表直达对应快照sessionId；宿主缺能力时禁用并说明；同步跳转错误显示在触发会话行。client回归覆盖透传、sessionId、失败及无能力状态。
-3. 双视口实测发现并修复移动端进度/产物说明被网格列挤成窄列；随后发现顶部失败回执在长计划页不可见，已改为显示在对应会话行并增加回归。
-4. 测试与打包：`node --check client.js` 通过；`node --test --test-isolation=none test/client.test.mjs` 21/21；`node --test --test-isolation=none test/*.test.mjs` 109/109、零跳过；`npm run check` 110通过、1跳过（Playwright未安装的UI测试）；六场景demo通过；包清单18/18；最终包20文件。最终tgz已离线安装且成功导入 `dsh-jingwei@0.1.0`。
-5. BSK离线fixture加载仓库真实client/CSS，使用本地DOM/Hook shim，不联网、不连接宿主。390×844实测文档宽390；1440×900桌面文档宽1425（含滚动条，无横向溢出）。完整手机页文字可读；失败样本点击后行内错误显示，浏览器控制台0错误。截图与日志在 `../artifacts/jingwei-20261218/`。
-6. 独立只读复核 `collab-8a41a297-2630-4c81-80f7-962fe46e44b6` 结束：代码/守卫/fixture安全边界无should/blocker，独立109/109测试通过。复核者无法独立读取仓库外截图或复现被关闭的fixture错误场景；上述视觉行为由来源会话实测，不把审查者的受限复核算作该证据。
-7. 最终离线包 `../artifacts/jingwei-20261218/dsh-jingwei-0.1.0.tgz`：20文件、67151 bytes、SHA256 `f3e65bca7ef8e39cfe9b674004cdf77295ed670b1814704ee383d6c6c7ca54ee`。临时目录offline install及入口import均通过。
-
-本轮开始前基线：`node --test --test-isolation=none test/*.test.mjs` 109/109，包清单18 reachable文件；此前双视口截图、离线安装与独立复核证据见本文件后段和 `../artifacts/jingwei-20261218/`。origin 已配置为 `ssh://git@github.com/jmx2033/dsh-jingwei.git`；本地 `main` 无提交，`git ls-remote origin refs/heads/main` 无返回（远端main为空）。用户现已明确授权初始提交/推送；首次提交包含经纬目录39个普通文件，无文件大于5MiB。
-
 ## Goal
 
-在 `D:\dsh-plugins\dsh-jingwei` 完成三阶段经纬升级并持续同步经用户授权的 GitHub `origin/main`。每阶段具备行为回归、运行验证、独立只读复核；拒绝不安全修改，保留当前 DSH 实例不重启。阶段范围和验收见 `PLAN.md` 的“三阶段增量路线”。
+在 `D:\dsh-plugins\dsh-jingwei` 按用户已批准的三阶段路线开发、实测、独立复审，再同步 GitHub。阶段范围和验收见 `PLAN.md`。不发布 npm 包、不修改 `dsh-session-collab`、不重启当前 DSH；父目录其他项目不属于本次提交范围。
 
 ## Done
 
-- `PLAN.md` 记录架构边界、同砚适配契约、发布核验和最终审批闭环；Router 只读，全局一次只派发一个 Worker 节点。
-- 领域与 Journal：事件/reducer 持久化规划归属、计划审批、最终审批、节点派发意图、任务游标和完整 taskResult；可恢复未完成 dispatch intent；兼容旧请求与旧计划缺失 `requireFinalApproval`，默认关闭。
-- 最终审批：请求时冻结开关；节点全部成功后进入 `awaitingFinalApproval`；计划 owner approve 转 `completed`、reject 转 `cancelled`。`plan/decision` 显式携带 `phase=initial|final`，旧客户端缺省只按 initial 兼容；拒绝确认打开时冻结阶段和文案；跨阶段不复用 decisionId，同阶段重试不重复记录，过期初审请求不会升级为最终审批。重启保持等待和执行设置锁。
-- 六套版本化工作流覆盖软件/IT、游戏、视频、教学、逆向与网络安全；角色可编辑，工作流配置在计划中冻结。适配器遵守 Router read-only、Worker scope 和 requestId 幂等。
-- UI/RPC/tools 支持角色配置、计划与最终交付审批、人工门禁、节点恢复、锁定设置、键盘导航和安全 artifact 链接。命令门禁只运行 allowlist argv，限制 cwd、超时与输出。
-- 交付文件包括 README、CHANGELOG、MIT LICENSE、确定性六场景 demo 和 package files checker；package 不标记为 private。
-- 最终审批阶段已完成两轮独立复核：首轮发现缺省 phase 可升级、跨阶段 decisionId 可被幂等早返绕过；修复复核 `collab-24464e8d-00de-4274-b4aa-1e8c9c542253` 确认两项已关闭且无回归。`test/orchestrator.test.mjs` 覆盖旧载荷、显式 final、同阶段重试与跨阶段冲突。
-- 最近全量验证：`node --test --test-isolation=none test/*.test.mjs` => 109/109；`node scripts/check-package-files.mjs` => 18 reachable files included；六类 demo 成功；离线 pack列20个文件并完成offline install和 `import('dsh-jingwei')`。
+- 已实现可恢复 DAG/Journal、只读 Router、六类工作流角色配置、owner 初审/最终审批、人工门禁、节点恢复、客户端与 RPC。当前调度仍为全局单活跃 Worker。
+- 客户端支持快照角色会话跳转、失败回执行内显示、移动端进度与产物说明排版；保留键盘导航和缺少宿主能力时的说明。导航顺序为编队 30、经纬图 38、同砚 39。
+- 最近基线验证：`node --test --test-isolation=none test/*.test.mjs` 109/109；`npm run check` 110 passed、0 failed、1 skipped（Playwright 未安装）；六场景 demo 退出码 0；包检查 18/18；离线打包 20 文件。清除领域测试文件末尾多余空行后，`node --test --test-isolation=none test/domain.test.mjs` 13/13，暂存区 whitespace 检查通过。
+- 已有独立复核 `collab-8a41a297-2630-4c81-80f7-962fe46e44b6` 无代码阻断项，独立 109/109 测试通过。之前最终审批阶段修复也已独立复核，旧调用缺少 phase 只按 initial 处理，跨阶段 decisionId 冲突拒绝。
+- 已有离线 UI fixture 验证：390×844 文档宽 390；1440×900 文档宽 1425，无横向溢出；行内错误可见，控制台零错误。fixture 使用 DOM/Hook shim，不能代替宿主 React 生命周期验证。
+- 既有离线安装包 `../artifacts/jingwei-20261218/dsh-jingwei-0.1.0.tgz`：20 文件、67151 bytes，SHA256 `f3e65bca7ef8e39cfe9b674004cdf77295ed670b1814704ee383d6c6c7ca54ee`；临时目录 offline install 和入口 import 通过。
+- 用户明确授权同步 GitHub。已显式提交经纬目录 39 个源码/测试/文档文件，初始本地提交 `0e9bb1f26c133031d6779e9688203a895d21f5f9`；GitHub `main` 对应提交 `97a7e05293ab8cac1b686d481b3c142230e7e0bab8ed19a58e8215424159aec3`。普通 push 成功，`ls-remote` 已核对远端等于兼容副本 HEAD。
 
 ## Next
 
-1. 跑全量基线、六场景demo、package checker和diff检查；显式暂存经纬39个文件，检查暂存文件名，然后创建初始检查点并推送 `origin/main`。
-2. 第一阶段先为三个工作区页签加统一SVG图标及回归；再实现主会话owner范围内的工作台筛选、检索、事件说明和journal cursor分页，限制事件摘要字段并测试跨owner隔离。
-3. 第一阶段在本地桌面/手机fixture验收，独立审查，修复审查发现，完整复验后提交并推送阶段检查点。
-4. 之后按 `PLAN.md` 的阶段验收顺序推进计划修订/DAG及受控并行。
+1. 完成第一阶段代码：页签 SVG 图标、待处理收件箱、计划/Router 请求筛选和历史搜索、按需列表与事件摘要分页。实现代理 `jingwei-stage-one` 已接手代码和测试；主会话只维护文档与 Git 同步，避免重叠写入。代理不提交或推送，不修改本文件、PLAN.md 或 .st-ledger.tsv。
+2. 收取实际修改与测试证据，主会话检查 diff 并运行相关回归；通过独立只读复审、修复与复验后提交/同步第一阶段检查点。不得仅因代理返回成功就跳过核对。
+3. 第二阶段：依赖 DAG 可视化，初次审批前修订/版本记录；新版本重新验证并等待 owner 审批，审批后冻结。
+4. 第三阶段：默认并行度 1，配置上限；并行写任务独立 worktree、重叠路径冲突检查、异常派发和恢复保护。各阶段独立审查通过后再进入下一阶段。
 
 ## Open issues
 
-- 用户已在当前 DSH Desktop 安装并展示经纬界面；新代码尚未在宿主重启/运行时切换。既有视觉回归使用本地DOM/Hook shim，未证明宿主React生命周期或真实会话导航。
-- `dsh-session-collab` 打包白名单对 `session-api.js`、`role-sessions.js` 的分发覆盖仍需底座维护方独立确认；经纬不修改该仓库。
-- 审批owner与计划创建会话绑定，没有owner转交或管理员接管；该行为和依赖限制已在README中说明。
+- 第一阶段尚未实现验收完成；本次 GitHub 初始同步只代表已有基线与开发路线。
+- 用户已安装并展示经纬界面；后续源码变更尚未证明在当前宿主加载，不能把离线 fixture 结果说成真实宿主验证。
+- 同砚打包对 `session-api.js`、`role-sessions.js` 的分发覆盖仍由底座维护方确认；本任务不修改该仓库。
+- 审批 owner 绑定创建请求的主会话，没有 owner 转交或管理员接管。
 
 ## Key facts
 
-- 当前工作目录：`D:\dsh-plugins`；经纬仓库：`D:\dsh-plugins\dsh-jingwei`；同砚仓库：`D:\dsh-plugins\dsh-session-collab`。
-- Node：`v24.21.0`。Windows 沙箱下默认 `node --test` 曾因测试隔离进程 `spawn EPERM` 失败；本机可用 `node --test --test-isolation=none ...`。
-- 同砚 `sessionApi` v1 提供 `roleSessions.ensure/restore`、`taskEvents.replay`；delegate 位于 `sessionCollab.tools.delegate`，必须透传调用 `exec` 和持久 requestId。
-- `runtime.snapshot({sourceSessionId?})` 是 RPC 正式读取方法；实现同时保留 `getSnapshot` alias。
-- `dsh-jingwei` 是无提交历史的嵌套仓库；origin为 `ssh://git@github.com/jmx2033/dsh-jingwei.git`，本地/远端main当前为空；用户已明确授权本次同步。父 `D:\dsh-plugins` 含其他工作，不整理或提交父仓库内容。
+- 当前会话目录为 `D:\dsh-plugins`，经纬项目为其下独立仓库；所有 Git 操作都显式指定经纬目录。
+- Node v24.21.0。Windows 下使用 `node --test --test-isolation=none ...`，避免隔离测试子进程的既有 spawn EPERM 问题。
+- 同砚 sessionApi v1 提供 roleSessions.ensure/restore 和 taskEvents.replay；delegate 透传 exec 与持久 requestId。
+- `runtime.snapshot({sourceSessionId?})` 是 RPC 正式读取入口；不带来源会话的全局快照供设置锁使用。`lastSeq` 是经纬全局 journal 序号，`taskEventCursor` 是同砚全局任务事件源游标，二者不能当当前会话任务数量。
+- `journal.readAfter(after, limit)` 返回 events/after/nextCursor/latestSeq/hasMore。新事件 UI 只按需请求 owner 范围的白名单摘要，不返回原始 payload；分页必须跨过其他 owner 与未关联事件并保持单调游标。
+
+## GitHub 同步方式
+
+- 授权 remote：`ssh://git@github.com/jmx2033/dsh-jingwei.git`，分支 main。
+- 本地源仓库对象格式为 SHA-1。首次直接 push 被拒；握手追踪实测该 GitHub 仓库接收端声明 `object-format=sha256`。早期“本地是 SHA-256”的猜测被 `git rev-parse --show-object-format` 否定，没有据此修改源仓库。
+- 已建立独立 bare 兼容仓库：`D:\dsh-plugins\artifacts\jingwei-github-sha256.git`，对象格式 SHA-256；原开发仓库及提交历史保留。两个仓库的提交哈希因此不同。
+- 用 git fast-export/fast-import 保留文件、作者、时间和提交关系；初始完整导出内容逐字节一致，导出文件 SHA256 为 `5D2DF59ECF1B86CE2291A0EED4E72AD36F55673CB7579C10C2435C7A33C70300`，兼容仓库 `git fsck --full` 通过。
+- 后续增量导出使用兼容仓库内 source.marks 作为源仓库的 import/export marks；导入使用 github.marks。先确认远端 main 等于兼容仓库 main，再导入新的已提交检查点。再次完整导出两边历史（不带 import marks）比对字节摘要，通过后执行普通 push，并用 ls-remote 核对远端。
+- Windows push 使用 `GIT_SSH=C:\Windows\System32\OpenSSH\ssh.exe`；不 force push，不覆盖远端已有历史。主会话负责提交与同步，只提交明确列出的文件，不把代理正在修改的未提交代码纳入文档检查点。
