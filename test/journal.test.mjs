@@ -67,10 +67,17 @@ test('fails closed on a malformed complete line and rejects unknown event types'
 })
 
 test('places the journal beside configured settings', () => {
+  const directory = path.resolve('settings-path-fixture', 'state')
   assert.equal(
-    resolveJournalFile({ settingsFile: 'D:\\state\\settings.json' }, {}, 'C:\\home'),
-    path.join('D:\\state', 'journal.jsonl'),
+    resolveJournalFile({ settingsFile: path.join(directory, 'settings.json') }, {}, process.cwd()),
+    path.join(directory, 'journal.jsonl'),
   )
+  if (process.platform === 'win32') {
+    assert.equal(
+      resolveJournalFile({ settingsFile: 'D:\\state\\settings.json' }, {}, 'C:\\home'),
+      path.join('D:\\state', 'journal.jsonl'),
+    )
+  }
 })
 
 test('replays an unresolved dispatch intent with its original request ID after restart', async t => {
@@ -131,4 +138,45 @@ test('replays completion result and external cursor from one journal event', asy
   assert.equal(state.plans[0].nodes[0].status, 'done')
   assert.equal(state.plans[0].nodes[0].result.summary, '完成的结果')
   assert.equal(state.plans[0].nodes[0].result.artifacts[0].path, 'artifacts/report.md')
+})
+
+test('reads a high-cursor journal page without scanning earlier entries', async t => {
+  const file = path.join(await withTemp(t), 'journal.jsonl')
+  const count = 2000
+  const lines = Array.from({ length: count }, (_, index) => JSON.stringify({
+    schemaVersion: 1,
+    seq: index + 1,
+    type: 'task.event.skipped',
+    at: '2026-12-19T00:00:00.000Z',
+    data: { sourceSeq: index + 1, taskId: `unlinked-${index + 1}` },
+  }))
+  await writeFile(file, lines.join('\n') + '\n', 'utf8')
+  const journal = new JingweiJournal(file)
+  await journal.init()
+
+  const originals = { filter: Array.prototype.filter, some: Array.prototype.some }
+  let inspected = 0
+  const wraps = method => function (predicate, ...args) {
+    const isJournal = this.length === count && this[0]?.schemaVersion === 1 && this[0]?.type === 'task.event.skipped'
+    if (!isJournal) return originals[method].call(this, predicate, ...args)
+    return originals[method].call(this, (...values) => {
+      inspected++
+      return predicate(...values)
+    }, ...args)
+  }
+  Array.prototype.filter = wraps('filter')
+  Array.prototype.some = wraps('some')
+  let page
+  try {
+    page = await journal.readAfter(1990, 5)
+  } finally {
+    Array.prototype.filter = originals.filter
+    Array.prototype.some = originals.some
+  }
+
+  assert.deepEqual(page.events.map(event => event.seq), [1991, 1992, 1993, 1994, 1995])
+  assert.equal(page.nextCursor, 1995)
+  assert.equal(page.latestSeq, count)
+  assert.equal(page.hasMore, true)
+  assert.ok(inspected <= 10, `bounded page lookup should inspect only page-sized data, saw ${inspected} journal entries`)
 })

@@ -50,6 +50,163 @@ function activeNode(node) {
   return ['queued', 'running', 'awaitingGate'].includes(node.status)
 }
 
+const EVENT_SUMMARY_TYPES = new Set([
+  'planning.requested', 'planning.task.linked', 'planning.submitted',
+  'plan.created', 'plan.approval.requested', 'plan.approval.decided', 'plan.final.approval.decided', 'plan.approved', 'plan.status.changed',
+  'node.status.changed', 'node.dispatched', 'node.dispatch.intent', 'node.task.linked', 'node.progress', 'node.result', 'node.gate.result',
+  'task.event.applied', 'task.event.skipped',
+])
+const SUMMARY_PLAN_STATUSES = new Set(['draft', 'awaitingApproval', 'active', 'awaitingFinalApproval', 'blocked', 'completed', 'cancelled'])
+const SUMMARY_NODE_STATUSES = new Set(['planned', 'waitingDeps', 'ready', 'queued', 'running', 'awaitingGate', 'rework', 'blocked', 'done', 'cancelled'])
+const SUMMARY_GATE_STATUSES = new Set(['pending', 'running', 'passed', 'failed', 'awaitingHuman', 'approved', 'rejected', 'skipped'])
+const TASK_EVENT_STATUSES = Object.freeze({
+  'task.progress': 'running', 'task.completed': 'completed', 'task.failed': 'blocked',
+  'task.cancelled': 'blocked', 'task.delivery-unknown': 'blocked', 'task.recovered': 'running',
+})
+
+function eventStatus(event) {
+  const data = event.data ?? {}
+  if (event.type === 'planning.requested') return 'requested'
+  if (event.type === 'planning.task.linked') return 'planning'
+  if (event.type === 'planning.submitted') return 'submitted'
+  if (event.type === 'plan.approval.requested') return 'awaitingApproval'
+  if (event.type === 'plan.approved') return 'active'
+  if (event.type === 'plan.status.changed') return SUMMARY_PLAN_STATUSES.has(data.status) ? data.status : undefined
+  if (event.type === 'node.status.changed') return SUMMARY_NODE_STATUSES.has(data.status) ? data.status : undefined
+  if (event.type === 'node.dispatch.intent' || event.type === 'node.task.linked') return 'queued'
+  if (event.type === 'node.dispatched' || event.type === 'node.progress') return 'running'
+  if (event.type === 'node.result') return 'awaitingGate'
+  if (event.type === 'node.gate.result') return SUMMARY_GATE_STATUSES.has(data.status) ? data.status : undefined
+  if (event.type === 'task.event.skipped') return 'skipped'
+  if (event.type === 'task.event.applied') return TASK_EVENT_STATUSES[data.taskEvent?.type]
+  return undefined
+}
+
+function safeEventSummary(event, association) {
+  if (!EVENT_SUMMARY_TYPES.has(event.type) || !association) return null
+  const summary = { seq: event.seq, at: event.at, type: event.type }
+  if (association.planId) summary.planId = association.planId
+  if (association.nodeId) summary.nodeId = association.nodeId
+  if (association.requestId) summary.requestId = association.requestId
+  const status = eventStatus(event)
+  if (status) summary.status = status
+  const decision = event.data?.decision
+  if (['plan.approval.decided', 'plan.final.approval.decided'].includes(event.type) && ['approve', 'reject'].includes(decision)) summary.decision = decision
+  return summary
+}
+
+function eventAssociation(event, owner, plansById, requestsById, requestByTask, nodeByTask) {
+  const data = event.data ?? {}
+  if (event.type === 'planning.requested') {
+    const request = requestsById.get(data.requestId)
+    if (request?.ownerSessionId === owner && data.ownerSessionId === owner) return { requestId: request.requestId, ...(request.planId ? { planId: request.planId } : {}) }
+    return null
+  }
+  if (event.type === 'planning.task.linked' || event.type === 'planning.submitted') {
+    const request = requestsById.get(data.requestId)
+    if (!request) return null
+    const planId = data.plan?.id || request.planId
+    return { requestId: request.requestId, ...(planId && plansById.has(planId) ? { planId } : {}) }
+  }
+  if (event.type === 'task.event.applied' || event.type === 'task.event.skipped') {
+    const taskId = data.taskEvent?.taskId || data.taskId
+    const node = nodeByTask.get(taskId)
+    if (node) return { planId: node.plan.id, nodeId: node.node.id, ...(node.plan.requestId ? { requestId: node.plan.requestId } : {}) }
+    const request = requestByTask.get(taskId)
+    if (request) return { requestId: request.requestId, ...(request.planId ? { planId: request.planId } : {}) }
+    return null
+  }
+  const planId = event.type === 'plan.created' ? data.plan?.id : data.planId
+  const plan = plansById.get(planId)
+  if (!plan) return null
+  const result = { planId: plan.id }
+  const nodeId = data.nodeId
+  if (nodeId && plan.nodes.some(node => node.id === nodeId)) result.nodeId = nodeId
+  if (plan.requestId && requestsById.has(plan.requestId)) result.requestId = plan.requestId
+  return result
+}
+
+function stateEventAssociation(event, state) {
+  const data = event.data ?? {}
+  const plansById = new Map(state.plans.map(plan => [plan.id, plan]))
+  const requestsById = new Map(state.planningRequests.map(request => [request.requestId, request]))
+  const requestForPlan = plan => {
+    if (!plan?.requestId) return undefined
+    const request = requestsById.get(plan.requestId)
+    if (!request || request.planId !== plan.id || request.ownerSessionId !== plan.requestOwnerSessionId) return null
+    return request
+  }
+  const planAssociation = plan => {
+    if (!plan?.requestOwnerSessionId) return null
+    const request = requestForPlan(plan)
+    if (request === null) return null
+    return {
+      ownerSessionId: plan.requestOwnerSessionId,
+      planId: plan.id,
+      ...(request ? { requestId: request.requestId } : {}),
+    }
+  }
+
+  if (event.type === 'planning.requested') {
+    const request = requestsById.get(data.requestId)
+    if (!request || request.ownerSessionId !== data.ownerSessionId) return null
+    const plan = request.planId ? plansById.get(request.planId) : undefined
+    if (request.planId && (!plan || plan.requestId !== request.requestId)) return null
+    return {
+      ownerSessionId: request.ownerSessionId,
+      requestId: request.requestId,
+      ...(plan ? { planId: plan.id } : {}),
+    }
+  }
+  if (event.type === 'planning.task.linked') {
+    const request = requestsById.get(data.requestId)
+    if (!request || request.taskId !== data.taskId) return null
+    const plan = request.planId ? plansById.get(request.planId) : undefined
+    if (request.planId && (!plan || plan.requestId !== request.requestId)) return null
+    return {
+      ownerSessionId: request.ownerSessionId,
+      requestId: request.requestId,
+      ...(plan ? { planId: plan.id } : {}),
+    }
+  }
+  if (event.type === 'planning.submitted') {
+    const request = requestsById.get(data.requestId)
+    const plan = request?.planId ? plansById.get(request.planId) : undefined
+    if (!request || !plan || plan.requestId !== request.requestId || plan.requestOwnerSessionId !== request.ownerSessionId) return null
+    return { ownerSessionId: request.ownerSessionId, requestId: request.requestId, planId: plan.id }
+  }
+  if (event.type === 'task.event.applied' || event.type === 'task.event.skipped') {
+    const taskId = data.taskEvent?.taskId || data.taskId
+    if (typeof taskId !== 'string' || !taskId) return null
+    const nodeMatches = []
+    for (const plan of state.plans) {
+      for (const node of plan.nodes) if (node.collabTaskId === taskId) nodeMatches.push({ plan, node })
+    }
+    const requestMatches = state.planningRequests.filter(request => request.taskId === taskId)
+    if (nodeMatches.length + requestMatches.length !== 1) return null
+    if (nodeMatches.length === 1) {
+      const { plan, node } = nodeMatches[0]
+      const association = planAssociation(plan)
+      return association ? { ...association, nodeId: node.id } : null
+    }
+    const request = requestMatches[0]
+    const plan = request.planId ? plansById.get(request.planId) : undefined
+    if (request.planId && (!plan || plan.requestId !== request.requestId)) return null
+    return {
+      ownerSessionId: request.ownerSessionId,
+      requestId: request.requestId,
+      ...(plan ? { planId: plan.id } : {}),
+    }
+  }
+
+  const planId = event.type === 'plan.created' ? data.plan?.id : data.planId
+  const plan = plansById.get(planId)
+  if (!plan) return null
+  const association = planAssociation(plan)
+  if (!association || (data.nodeId && !plan.nodes.some(node => node.id === data.nodeId))) return null
+  return { ...association, ...(data.nodeId ? { nodeId: data.nodeId } : {}) }
+}
+
 function executionScope(settings) {
   return {
     repoPath: settings.repoPath,
@@ -144,6 +301,7 @@ class JingweiRuntime {
   #settings
   #state
   #roleReceipts = {}
+  #entityEventIndex = { plans: new Map(), requests: new Map() }
   #lastExec
   #timer
   #disposed = false
@@ -168,7 +326,10 @@ class JingweiRuntime {
   async #initialize() {
     this.#settings = await loadSettings(this.#settingsFile)
     await this.#journal.init()
-    this.#state = await this.#journal.replayState()
+    this.#entityEventIndex = { plans: new Map(), requests: new Map() }
+    this.#state = await this.#journal.replayState({
+      onEvent: (event, state) => this.#indexEvent(event, state),
+    })
     if (this.#settings.repoPath) await this.#ensureRoles()
     if (this.#disposed) return this
 
@@ -198,6 +359,20 @@ class JingweiRuntime {
     return tracked
   }
 
+  #indexEvent(event, state) {
+    const association = stateEventAssociation(event, state)
+    if (!association?.ownerSessionId) return
+    const summary = safeEventSummary(event, association)
+    if (!summary) return
+    if (association.planId) this.#entityEventIndex.plans.set(association.planId, summary)
+    if (association.requestId) this.#entityEventIndex.requests.set(association.requestId, summary)
+  }
+
+  #lastEvent(kind, id) {
+    const summary = this.#entityEventIndex[kind].get(id)
+    return summary ? clone(summary) : undefined
+  }
+
   #commit(type, data) {
     const operation = async () => {
       const preview = {
@@ -209,6 +384,7 @@ class JingweiRuntime {
       reduceJingweiEvent(this.#state, preview)
       const event = await this.#journal.append(type, data)
       this.#state = reduceJingweiEvent(this.#state, event)
+      this.#indexEvent(event, this.#state)
       return event
     }
     const current = this.#commitTail.then(operation, operation)
@@ -323,8 +499,12 @@ class JingweiRuntime {
   }
 
   #isLinkedTask(taskId) {
-    return this.#state.planningRequests.some(request => request.taskId === taskId)
-      || this.#state.plans.some(plan => plan.nodes.some(node => node.collabTaskId === taskId))
+    let matches = 0
+    for (const request of this.#state.planningRequests) if (request.taskId === taskId) matches++
+    for (const plan of this.#state.plans) {
+      for (const node of plan.nodes) if (node.collabTaskId === taskId) matches++
+    }
+    return matches === 1
   }
 
   async #taskResult(taskId) {
@@ -667,15 +847,99 @@ class JingweiRuntime {
     const owner = requestText(sourceSessionId, 'sourceSessionId')
     const plans = this.#state.plans.filter(plan => plan.requestOwnerSessionId === owner)
     const planIds = new Set(plans.map(plan => plan.id))
-    return {
-      ...clone(this.#state),
-      plans: clone(plans),
-      planningRequests: clone(this.#state.planningRequests.filter(request => request.ownerSessionId === owner)),
-      approvalDecisions: clone(this.#state.approvalDecisions.filter(decision => planIds.has(decision.planId))),
-       finalApprovalDecisions: clone(this.#state.finalApprovalDecisions.filter(decision => planIds.has(decision.planId))),
-      configurationLocked: Boolean(configurationLock),
-      configurationLockReason: configurationLock,
+    const requests = this.#state.planningRequests.filter(request => request.ownerSessionId === owner)
+    const sessionIds = new Set(requests.map(request => request.routerSessionId))
+    for (const plan of plans) {
+      sessionIds.add(plan.routerSessionId)
+      for (const node of plan.nodes) sessionIds.add(node.workerSessionId)
     }
+    return {
+      lastSeq: this.#state.lastSeq,
+      taskEventCursor: this.#state.taskEventCursor,
+      roleSessions: clone(Object.values(this.#roleReceipts).filter(row => sessionIds.has(row.sessionId))),
+      plans: plans.map(plan => {
+        const lastEvent = this.#lastEvent('plans', plan.id)
+        return { ...clone(plan), ...(lastEvent ? { lastEvent } : {}) }
+      }),
+      planningRequests: requests.map(request => {
+        const lastEvent = !request.planId ? this.#lastEvent('requests', request.requestId) : undefined
+        return { ...clone(request), ...(lastEvent ? { lastEvent } : {}) }
+      }),
+      approvalDecisions: clone(this.#state.approvalDecisions.filter(decision => planIds.has(decision.planId))),
+      finalApprovalDecisions: clone(this.#state.finalApprovalDecisions.filter(decision => planIds.has(decision.planId))),
+      configurationLocked: Boolean(configurationLock),
+      configurationLockReason: configurationLock ? '存在未完成的规划或计划' : '',
+    }
+  }
+
+  async eventSummary({ sourceSessionId, planId, after = 0, limit = 50 } = {}) {
+    await this.ready
+    const owner = requestText(sourceSessionId, 'sourceSessionId')
+    if (planId !== undefined) requestText(planId, 'planId')
+    if (!Number.isSafeInteger(after) || after < 0) throw new TypeError('after must be a non-negative safe integer')
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError('limit must be from 1 to 100')
+    await this.#commitTail
+
+    const highWater = this.#state.lastSeq
+    if (after > highWater) throw new RangeError('after must not exceed the latest journal sequence')
+    const ownerPlans = this.#state.plans.filter(plan => plan.requestOwnerSessionId === owner)
+    const targetPlans = planId === undefined ? ownerPlans : ownerPlans.filter(plan => plan.id === planId)
+    const plansById = new Map(targetPlans.map(plan => [plan.id, plan]))
+    const planRequestIds = new Set(targetPlans.map(plan => plan.requestId).filter(Boolean))
+    const requests = this.#state.planningRequests.filter(request => request.ownerSessionId === owner
+      && (planId === undefined || request.planId === planId || planRequestIds.has(request.requestId)))
+    const requestsById = new Map(requests.map(request => [request.requestId, request]))
+    const taskRefCounts = new Map()
+    const countTaskRef = taskId => {
+      if (taskId) taskRefCounts.set(taskId, (taskRefCounts.get(taskId) ?? 0) + 1)
+    }
+    for (const request of this.#state.planningRequests) countTaskRef(request.taskId)
+    for (const plan of this.#state.plans) {
+      for (const node of plan.nodes) countTaskRef(node.collabTaskId)
+    }
+    const requestByTask = new Map(requests.filter(request => request.taskId && taskRefCounts.get(request.taskId) === 1)
+      .map(request => [request.taskId, request]))
+    const nodeByTask = new Map()
+    for (const plan of targetPlans) {
+      for (const node of plan.nodes) {
+        if (node.collabTaskId && taskRefCounts.get(node.collabTaskId) === 1) nodeByTask.set(node.collabTaskId, { plan, node })
+      }
+    }
+
+    const summaries = []
+    let cursor = after
+    let scanned = 0
+    const scanLimit = 1000
+    while (cursor < highWater && summaries.length < limit && scanned < scanLimit) {
+      const page = await this.#journal.readAfter(cursor, Math.min(100, highWater - cursor))
+      if (!page.events.length) {
+        cursor = Math.min(page.nextCursor, highWater)
+        break
+      }
+      let pageStopped = false
+      for (const event of page.events) {
+        if (event.seq > highWater) break
+        cursor = event.seq
+        scanned++
+        const association = eventAssociation(event, owner, plansById, requestsById, requestByTask, nodeByTask)
+        const summary = safeEventSummary(event, association)
+        if (summary) summaries.push(summary)
+        if (summaries.length >= limit || scanned >= scanLimit) {
+          pageStopped = true
+          break
+        }
+      }
+      if (pageStopped) break
+      if (!page.hasMore && cursor < highWater) cursor = highWater
+    }
+    return { events: summaries, after, nextCursor: cursor, latestSeq: highWater, hasMore: cursor < highWater }
+  }
+
+  async settingsLock() {
+    await this.ready
+    await this.#commitTail
+    const locked = Boolean(configurationLockReason(this.#state))
+    return { locked, reasonCode: locked ? 'active-work' : 'unlocked', settingsRevision: this.#settings.revision }
   }
 
   async getSettings() {

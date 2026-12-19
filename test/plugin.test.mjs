@@ -149,13 +149,27 @@ test('starts a real runtime with empty repo, registers tools/RPC, and disposes i
   await plugin.runtime.ready
   assert.equal(host.calls.ensure.length, 0)
   assert.deepEqual([...host.tools.keys()], ['jingwei_start', 'jingwei_submit_plan', 'jingwei_status'])
-  assert.equal(host.routes.size, 8)
+  const endpoints = [
+    'styles', 'snapshot', 'events/summary', 'settings/lock', 'settings/get', 'settings/update',
+    'planning/request', 'plan/decision', 'gate/decision', 'node/recover',
+  ].map(endpoint => `/api/jingwei/${endpoint}`)
+  assert.deepEqual([...host.routes.keys()], endpoints)
   assert.equal(host.effects.length, 1)
   assert.equal(typeof host.effects[0], 'function')
   assert.equal(intervals.size, 1)
   const status = await host.tools.get('jingwei_status').execute({}, { agent: { id: 'session-owner' } })
   assert.deepEqual(status.plans, [])
-  assert.equal((await rpc(host, 'snapshot', { sourceSessionId: 'session-owner' })).result.ok, true)
+  const snapshot = await rpc(host, 'snapshot', null)
+  assert.equal(snapshot.result.ok, true)
+  assert.deepEqual(snapshot.result.value, { plans: [], planningRequests: [], roleSessions: [], lastSeq: 0, taskEventCursor: 0 })
+  const unavailable = await rpc(host, 'snapshot', { sourceSessionId: 'session-owner' })
+  assert.equal(unavailable.result.ok, false)
+  assert.equal(unavailable.result.error.code, 'source-unavailable')
+  const lock = await rpc(host, 'settings/lock', null)
+  assert.equal(lock.result.ok, true)
+  assert.deepEqual(lock.result.value, {
+    locked: false, reasonCode: 'unlocked', settingsRevision: (await plugin.runtime.getSettings()).revision,
+  })
 
   await host.effects[0]()
   await plugin.dispose()
@@ -163,7 +177,7 @@ test('starts a real runtime with empty repo, registers tools/RPC, and disposes i
   assert.equal(host.tools.size, 0)
   assert.equal(host.routes.size, 0)
   assert.equal(host.calls.toolDisposals.length, 3)
-  assert.equal(host.calls.rpcDisposals.length, 8)
+  assert.deepEqual(host.calls.rpcDisposals.toSorted(), endpoints.toSorted())
 })
 
 test('unloads safely before runtime initialization has finished', async t => {

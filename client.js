@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useState } = React
+    const { useEffect, useRef, useState } = React
     const WORKSPACE_TABS = [['map', '经纬图'], ['workers', '百工'], ['rules', '绳墨']]
     const STATUS_LABELS = {
       draft: '草稿', awaitingApproval: '等待审批', awaitingFinalApproval: '等待最终审批', active: '进行中', blocked: '受阻',
@@ -55,6 +55,8 @@ window.__ModuleLoader__.load({
       return {
         styles: () => request('styles', null),
         snapshot: source => request('snapshot', source ? { sourceSessionId: source } : null),
+        eventSummary: payload => request('events/summary', payload),
+        settingsLock: () => request('settings/lock', null),
         getSettings: () => request('settings/get', null),
         updateSettings: settings => request('settings/update', { settings }),
         planningRequest: payload => request('planning/request', payload),
@@ -128,6 +130,76 @@ window.__ModuleLoader__.load({
         if (node?.id) seen.add(node.id)
       }
       return ordered
+    }
+
+    function WorkspaceIcon({ id }) {
+      const common = { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' }
+      if (id === 'map') return h('svg', common,
+        h('path', { d: 'M3 6.5 8.5 4l7 2.5L21 4v13.5L15.5 20l-7-2.5L3 20z' }),
+        h('path', { d: 'M8.5 4v13.5M15.5 6.5V20M5.5 8l2-1M17 10h2' }),
+        h('circle', { cx: 12, cy: 11, r: 1.6 }))
+      if (id === 'workers') return h('svg', common,
+        h('circle', { cx: 8, cy: 7, r: 3 }), h('path', { d: 'M2.8 19v-1.5a5.2 5.2 0 0 1 10.4 0V19z' }),
+        h('path', { d: 'm16 7 1.2-1.2 3 3L17 12l-3-3 1-1M14 11l-2 2' }))
+      return h('svg', common,
+        h('path', { d: 'M4 5h16M4 12h16M4 19h16' }),
+        h('path', { d: 'M8 3v4M15 10v4M11 17v4' }),
+        h('circle', { cx: 8, cy: 5, r: 1.4 }), h('circle', { cx: 15, cy: 12, r: 1.4 }), h('circle', { cx: 11, cy: 19, r: 1.4 }))
+    }
+
+    const ATTENTION_PLAN_STATUSES = new Set(['awaitingApproval', 'awaitingFinalApproval', 'blocked'])
+    const HISTORY_STATUSES = new Set(['completed', 'cancelled', 'done', 'rejected'])
+    const ATTENTION_REQUEST_STATUSES = new Set(['awaitingSubmission', 'blocked', 'failed', 'error'])
+
+    function categoryForPlan(plan) {
+      if (ATTENTION_PLAN_STATUSES.has(plan?.status)
+        || (Array.isArray(plan?.nodes) && plan.nodes.some(node => node?.status === 'blocked'
+          || (Array.isArray(node?.gates) && node.gates.some(gate => ['human', 'review'].includes(gate?.type) && ['pending', 'awaitingHuman'].includes(gate.status)))))) return 'attention'
+      return HISTORY_STATUSES.has(plan?.status) ? 'history' : 'inProgress'
+    }
+
+    function categoryForRequest(request) {
+      if (ATTENTION_REQUEST_STATUSES.has(request?.status)) return 'attention'
+      return HISTORY_STATUSES.has(request?.status) ? 'history' : 'inProgress'
+    }
+
+    function urgencyForPlan(plan) {
+      if (plan?.status === 'blocked' || (Array.isArray(plan?.nodes) && plan.nodes.some(node => node?.status === 'blocked'))) return 0
+      if (['awaitingApproval', 'awaitingFinalApproval'].includes(plan?.status)) return 1
+      if (Array.isArray(plan?.nodes) && plan.nodes.some(node => Array.isArray(node?.gates)
+        && node.gates.some(gate => ['human', 'review'].includes(gate?.type) && ['pending', 'awaitingHuman'].includes(gate.status)))) return 2
+      return 3
+    }
+
+    function urgencyForRequest(request) {
+      return ['blocked', 'failed', 'error'].includes(request?.status) ? 0 : request?.status === 'awaitingSubmission' ? 3 : 4
+    }
+
+    function eventSequence(entity) {
+      return Number.isSafeInteger(entity?.lastEvent?.seq) && entity.lastEvent.seq >= 0 ? entity.lastEvent.seq : 0
+    }
+
+    function recentEvent(...entities) {
+      return entities.map(entity => entity?.lastEvent).filter(event => Number.isSafeInteger(event?.seq))
+        .sort((left, right) => right.seq - left.seq)[0] || null
+    }
+
+    function categoryIncludes(category, value) {
+      if (category === 'all') return true
+      if (category === 'open') return value !== 'history'
+      return category === value
+    }
+
+    function stableEntityId(entity) {
+      return String(entity?.id || entity?.planId || entity?.requestId || '')
+    }
+
+    function sortEntities(left, right) {
+      const rank = value => value === 'attention' ? 0 : value === 'inProgress' ? 1 : 2
+      return rank(left.category) - rank(right.category)
+        || (left.urgency ?? 3) - (right.urgency ?? 3)
+        || right.sequence - left.sequence
+        || left.id.localeCompare(right.id)
     }
 
     function StatusTag({ value }) {
@@ -235,12 +307,12 @@ window.__ModuleLoader__.load({
         h('div', { className: 'jw-actions' },
           h('button', { type: 'button', className: 'jw-button jw-button-primary', disabled: !sourceReady || !!busy || safeNode !== node.id, onClick: () => onRecover(node, 'retry') }, '重试节点'),
           h('button', { type: 'button', className: 'jw-button jw-button-danger', disabled: !sourceReady || !!busy || safeNode !== node.id, onClick: () => onRecover(node, 'abandon') }, '放弃节点'))))
-      return h('article', { className: `jw-route-node jw-node-${node?.status || 'unknown'}`, 'data-node-id': node?.id || '' },
+      return h('article', { id: `jw-node-${node?.id || index}`, tabIndex: -1, className: `jw-route-node jw-node-${node?.status || 'unknown'}`, 'data-node-id': node?.id || '' },
         h('span', { className: 'jw-route-pin', 'aria-hidden': true }, String(index + 1).padStart(2, '0')),
         h('div', { className: 'jw-route-content' }, ...blocks))
     }
 
-    function PlanBoard({ snapshot, sourceReady, busy, actions, openSession }) {
+    function PlanBoard({ snapshot, sourceReady, busy, actions, openSession, sourceSessionId }) {
       const plans = Array.isArray(snapshot?.plans) ? snapshot.plans : []
       const requests = Array.isArray(snapshot?.planningRequests) ? snapshot.planningRequests : []
       const [selectedId, setSelectedId] = useState('')
@@ -250,13 +322,76 @@ window.__ModuleLoader__.load({
       const [reason, setReason] = useState('')
       const [safeNode, setSafeNode] = useState('')
       const [sessionErrors, setSessionErrors] = useState({})
+      const [search, setSearch] = useState('')
+      const [categoryFilter, setCategoryFilter] = useState('open')
+      const [planStatusFilter, setPlanStatusFilter] = useState('all')
+      const [requestStatusFilter, setRequestStatusFilter] = useState('all')
+      const [visiblePlanCount, setVisiblePlanCount] = useState(8)
+      const [visibleRequestCount, setVisibleRequestCount] = useState(8)
+      const [visibleNodeCount, setVisibleNodeCount] = useState(8)
+      const [focusedRequestId, setFocusedRequestId] = useState('')
+      const [focusTargetId, setFocusTargetId] = useState('')
+      const [eventOpen, setEventOpen] = useState(false)
+      const [eventState, setEventState] = useState({ context: '', events: [], nextCursor: 0, latestSeq: 0, hasMore: false, loaded: false, loading: false, error: '' })
       const canOpenSession = typeof openSession === 'function'
-      const selected = plans.find(plan => plan?.id === selectedId) || plans[0]
+      const query = search.trim().toLocaleLowerCase()
+      const matchesSearch = values => !query || values.filter(Boolean).some(value => text(value).toLocaleLowerCase().includes(query))
+      const plansById = new Map(plans.filter(plan => plan?.id).map(plan => [plan.id, plan]))
+      const requestsByPlan = new Map()
+      for (const request of requests) {
+        if (request?.planId && plansById.has(request.planId)) {
+          if (!requestsByPlan.has(request.planId)) requestsByPlan.set(request.planId, [])
+          requestsByPlan.get(request.planId).push(request)
+        }
+      }
+      const linkedRequests = new Set([...requestsByPlan.values()].flat())
+      const filteredPlans = plans.filter(plan => {
+        const category = categoryForPlan(plan)
+        const linked = requestsByPlan.get(plan?.id) || []
+        return categoryIncludes(categoryFilter, category)
+          && (planStatusFilter === 'all' || plan?.status === planStatusFilter)
+          && matchesSearch([plan?.title, plan?.goal, plan?.repoPath, plan?.id, plan?.status,
+            ...linked.flatMap(request => [request?.requestId, request?.taskId, request?.goal, request?.title])])
+      }).sort((left, right) => {
+        const leftRequests = requestsByPlan.get(left?.id) || []
+        const rightRequests = requestsByPlan.get(right?.id) || []
+        return sortEntities(
+          { category: categoryForPlan(left), urgency: urgencyForPlan(left), sequence: recentEvent(left, ...leftRequests)?.seq || 0, id: stableEntityId(left) },
+          { category: categoryForPlan(right), urgency: urgencyForPlan(right), sequence: recentEvent(right, ...rightRequests)?.seq || 0, id: stableEntityId(right) },
+        )
+      })
+      const standaloneRequests = requests.filter(request => !linkedRequests.has(request))
+      const filteredRequests = standaloneRequests.filter(request => categoryIncludes(categoryFilter, categoryForRequest(request))
+        && (requestStatusFilter === 'all' || request?.status === requestStatusFilter)
+        && matchesSearch([request?.goal, request?.title, request?.requestId, request?.taskId, request?.planId, request?.status]))
+        .sort((left, right) => sortEntities(
+          { category: categoryForRequest(left), urgency: urgencyForRequest(left), sequence: eventSequence(left), id: stableEntityId(left) },
+          { category: categoryForRequest(right), urgency: urgencyForRequest(right), sequence: eventSequence(right), id: stableEntityId(right) },
+        ))
+      const selected = filteredPlans.find(plan => plan?.id === selectedId) || filteredPlans[0]
       const nodes = orderedNodes(selected?.nodes)
+      const visibleNodes = nodes.slice(0, visibleNodeCount)
       const workflowSnapshot = selected ? workflowSnapshotForPlan(selected, []) : null
       const roleLabels = new Map((workflowSnapshot?.roles || []).map(role => [role.id, role.name || role.id]))
       const nodeTitles = new Map((Array.isArray(selected?.nodes) ? selected.nodes : []).map(node => [node?.id, node?.title]))
       const planRejecting = rejectTarget?.kind === 'plan' && rejectTarget.planId === selected?.id
+      const eventContext = JSON.stringify([sourceSessionId || '', selected?.id || ''])
+      const eventContextRef = useRef(eventContext)
+      const eventRequestRef = useRef(0)
+      if (eventContextRef.current !== eventContext) {
+        eventContextRef.current = eventContext
+        eventRequestRef.current++
+      }
+      const eventPage = eventState.context === eventContext ? eventState : {
+        context: eventContext, events: [], nextCursor: 0, latestSeq: 0, hasMore: false, loaded: false, loading: false, error: '',
+      }
+
+      useEffect(() => {
+        if (!focusTargetId || typeof document === 'undefined') return
+        const target = document.getElementById(focusTargetId)
+        target?.scrollIntoView?.({ block: 'center' })
+        target?.focus?.()
+      }, [focusTargetId, selected?.id])
 
       function openRoleSession(session, sessionId) {
         const key = session?.roleId || session?.id || sessionId
@@ -267,6 +402,65 @@ window.__ModuleLoader__.load({
         } catch (error) {
           setSessionErrors(previous => ({ ...previous, [key]: errorMessage(error) }))
         }
+      }
+
+      function locatePlan(planId, nodeId = '') {
+        setSearch('')
+        setCategoryFilter('all')
+        setPlanStatusFilter('all')
+        setRequestStatusFilter('all')
+        setSelectedId(planId)
+        setVisibleNodeCount(8)
+        setFocusedRequestId('')
+        setFocusTargetId(nodeId ? `jw-node-${nodeId}` : 'jw-plan-detail')
+      }
+      function locateRequest(requestId) {
+        const request = requests.find(item => item?.requestId === requestId)
+        if (request?.planId && plansById.has(request.planId)) {
+          locatePlan(request.planId)
+          return
+        }
+        setSearch('')
+        setCategoryFilter('all')
+        setRequestStatusFilter('all')
+        setFocusedRequestId(requestId)
+        const index = standaloneRequests.findIndex(item => item?.requestId === requestId)
+        if (index >= 0) setVisibleRequestCount(count => Math.max(count, index + 1))
+        setFocusTargetId(`jw-request-${requestId}`)
+      }
+      async function loadEvents(reset = false) {
+        if (!sourceReady || !selected?.id || typeof actions.events !== 'function' || eventPage.loading) return
+        if (!reset && eventPage.loaded && !eventPage.hasMore && !eventPage.error) return
+        const requestContext = eventContext
+        const requestToken = ++eventRequestRef.current
+        const after = reset || eventPage.context !== requestContext ? 0 : eventPage.nextCursor
+        const emptyPage = { context: requestContext, events: [], nextCursor: 0, latestSeq: 0, hasMore: false, loaded: false, loading: false, error: '' }
+        setEventState(previous => ({ ...(previous.context === requestContext ? previous : emptyPage), context: requestContext, loading: true, error: '' }))
+        try {
+          const page = await actions.events({ planId: selected.id, after, limit: 50 })
+          if (eventRequestRef.current !== requestToken || eventContextRef.current !== requestContext) return
+          setEventState(previous => {
+            const current = previous.context === requestContext ? previous : emptyPage
+            const events = Array.isArray(page?.events) ? page.events : []
+            return {
+              context: requestContext,
+              events: reset ? events : [...current.events, ...events],
+              nextCursor: Number.isSafeInteger(page?.nextCursor) ? page.nextCursor : after,
+              latestSeq: Number.isSafeInteger(page?.latestSeq) ? page.latestSeq : current.latestSeq,
+              hasMore: page?.hasMore === true,
+              loaded: true,
+              loading: false,
+              error: '',
+            }
+          })
+        } catch (error) {
+          if (eventRequestRef.current !== requestToken || eventContextRef.current !== requestContext) return
+          setEventState(previous => ({ ...(previous.context === requestContext ? previous : emptyPage), context: requestContext, loaded: true, loading: false, error: errorMessage(error) }))
+        }
+      }
+      function toggleEvents() {
+        if (!eventOpen && !eventPage.loaded) loadEvents(true)
+        setEventOpen(!eventOpen)
       }
 
       async function submitGoal(event) {
@@ -292,34 +486,117 @@ window.__ModuleLoader__.load({
           .catch(error => setNotice(`拒绝计划失败：${errorMessage(error)}`))
       }
 
-      const planItems = plans.map(plan => {
+      const inboxItems = []
+      for (const plan of plans) {
+        const linked = requestsByPlan.get(plan?.id) || []
+        const lastEvent = recentEvent(plan, ...linked)
+        const base = { seq: lastEvent?.seq || 0, lastEvent }
+        if (plan?.status === 'awaitingApproval') inboxItems.push({ ...base, urgency: 1, entityId: `plan:${plan.id}`, kind: 'initial-approval', label: '初审', title: plan.title || plan.id, status: plan.status, detail: '定位计划详情后使用原有 owner 审批按钮。', activate: () => locatePlan(plan.id) })
+        if (plan?.status === 'awaitingFinalApproval') inboxItems.push({ ...base, urgency: 1, entityId: `plan:${plan.id}`, kind: 'final-approval', label: '最终审批', title: plan.title || plan.id, status: plan.status, detail: '定位最终交付并使用原有 owner 审批按钮。', activate: () => locatePlan(plan.id) })
+        if (plan?.status === 'blocked') inboxItems.push({ ...base, urgency: 0, entityId: `plan:${plan.id}`, kind: 'blocked-plan', label: '受阻计划', title: plan.title || plan.id, status: plan.status, detail: '定位计划并查看受阻节点。', activate: () => locatePlan(plan.id) })
+        for (const node of Array.isArray(plan?.nodes) ? plan.nodes : []) {
+          if (node?.status === 'blocked') inboxItems.push({ ...base, urgency: 0, entityId: `plan:${plan.id}`, kind: 'blocked-node', label: '受阻节点', title: `${plan.title || plan.id} · ${node.title || node.id}`, status: node.status, detail: '定位后按现有停止确认与恢复守卫处理。', activate: () => locatePlan(plan.id, node.id) })
+          for (const gate of Array.isArray(node?.gates) ? node.gates : []) {
+            if (['human', 'review'].includes(gate?.type) && ['pending', 'awaitingHuman'].includes(gate.status)) {
+              inboxItems.push({ ...base, urgency: 2, entityId: `plan:${plan.id}`, kind: `${gate.type}-gate`, label: gate.type === 'review' ? '评审门禁' : '人工门禁', title: `${plan.title || plan.id} · ${node.title || node.id} · ${gate?.config?.name || gate.id}`, status: gate.status, detail: '定位门禁后使用原有 owner 决策与拒绝确认。', activate: () => locatePlan(plan.id, node.id) })
+            }
+          }
+        }
+      }
+      for (const request of standaloneRequests) {
+        if (ATTENTION_REQUEST_STATUSES.has(request?.status)) {
+          const isSubmission = request.status === 'awaitingSubmission'
+          inboxItems.push({
+            seq: eventSequence(request), lastEvent: request?.lastEvent, urgency: isSubmission ? 3 : 0,
+            entityId: `request:${stableEntityId(request)}`, kind: isSubmission ? 'router-submission' : 'router-error',
+            label: isSubmission ? '待补交计划' : 'Router 异常', title: request.goal || request.requestId,
+            status: request.status, detail: isSubmission ? 'Router 已完成规划，待补交计划。' : '定位请求并核对 Router 回执与恢复状态。',
+            activate: () => locateRequest(request.requestId),
+          })
+        }
+      }
+      inboxItems.sort((left, right) => left.urgency - right.urgency || right.seq - left.seq || left.entityId.localeCompare(right.entityId) || left.kind.localeCompare(right.kind))
+      const pendingEntityIds = new Set(inboxItems.map(item => item.entityId).filter(Boolean))
+      const ownerTodoIds = new Set([
+        ...plans.filter(plan => categoryForPlan(plan) !== 'history').map(plan => `plan:${stableEntityId(plan)}`),
+        ...standaloneRequests.filter(request => categoryForRequest(request) !== 'history').map(request => `request:${stableEntityId(request)}`),
+      ])
+      const pendingGateCount = inboxItems.filter(item => item.kind === 'human-gate' || item.kind === 'review-gate').length
+      const inbox = h(Panel, { title: '待我处理', note: `${pendingEntityIds.size} 项去重事项 · ${pendingGateCount} 个待人工/评审门禁`, className: 'jw-inbox-panel' }, inboxItems.length
+        ? h('ul', { className: 'jw-inbox-list' }, ...inboxItems.map((item, index) => h('li', { key: `${item.kind}-${item.title}-${index}` },
+          h('button', { type: 'button', className: 'jw-inbox-item', disabled: !!busy, onClick: item.activate, 'aria-label': `${item.label}：${item.title}，定位到现有操作` },
+            h('span', { className: 'jw-inbox-kind' }, item.label),
+            h('span', { className: 'jw-inbox-copy' }, h('strong', null, item.title), h('span', { className: 'jw-muted' }, item.detail)),
+            h(StatusTag, { value: item.status }), h('span', { className: 'jw-inbox-action' }, '定位')))))
+        : h(EmptyState, { title: '当前没有待处理事项', detail: '审批、人工门禁、受阻任务和 Router 异常会集中显示在这里。' }))
+
+      const planStatusOptions = ['draft', 'awaitingApproval', 'awaitingFinalApproval', 'active', 'blocked', 'completed', 'cancelled']
+      const requestStatusOptions = ['requested', 'planning', 'awaitingSubmission', 'submitted', 'blocked']
+      const filters = h('section', { className: 'jw-workbench-controls', 'aria-label': '计划与 Router 历史筛选' },
+        h('label', { htmlFor: 'jw-history-search' }, '搜索计划与 Router 历史',
+          h('input', { id: 'jw-history-search', type: 'search', value: search, disabled: !!busy, onChange: event => setSearch(event.target.value), placeholder: '名称、目标、计划或请求编号' })),
+        h('label', { htmlFor: 'jw-category-filter' }, '事项分类',
+          h('select', { id: 'jw-category-filter', value: categoryFilter, disabled: !!busy, onChange: event => { setCategoryFilter(event.target.value); setVisiblePlanCount(8); setVisibleRequestCount(8) } },
+            h('option', { value: 'open' }, '待我处理 + 进行中'),
+            h('option', { value: 'attention' }, '待我处理'),
+            h('option', { value: 'inProgress' }, '进行中'),
+            h('option', { value: 'history' }, '历史'),
+            h('option', { value: 'all' }, '全部事项'))),
+        h('div', { className: 'jw-filter-grid' },
+          h('label', { htmlFor: 'jw-plan-status-filter' }, '计划状态',
+            h('select', { id: 'jw-plan-status-filter', value: planStatusFilter, disabled: !!busy, onChange: event => setPlanStatusFilter(event.target.value) },
+              h('option', { value: 'all' }, '全部状态'), ...planStatusOptions.map(status => h('option', { value: status, key: status }, statusLabel(status))))),
+          h('label', { htmlFor: 'jw-request-status-filter' }, 'Router 请求状态',
+            h('select', { id: 'jw-request-status-filter', value: requestStatusFilter, disabled: !!busy, onChange: event => setRequestStatusFilter(event.target.value) },
+              h('option', { value: 'all' }, '全部状态'), ...requestStatusOptions.map(status => h('option', { value: status, key: status }, statusLabel(status))))),
+        ),
+      )
+
+      const visiblePlans = filteredPlans.slice(0, visiblePlanCount)
+      const planItems = visiblePlans.map(plan => {
+        const linked = requestsByPlan.get(plan?.id) || []
+        const lastEvent = recentEvent(plan, ...linked)
+        const lastEventText = lastEvent ? `最近本地事件 · ${lastEvent.seq} · ${lastEvent.type}${lastEvent.status ? ` · ${statusLabel(lastEvent.status)}` : ''}` : '暂无本地事件'
         const choiceChildren = [
           h('span', { className: 'jw-plan-choice-title' }, plan?.title || '未命名计划'),
           h(StatusTag, { value: plan?.status }),
           h('span', { className: 'jw-plan-repo' }, plan?.repoPath || '仓库路径未记录'),
+          h('span', { className: 'jw-plan-event' }, lastEventText),
         ]
+        if (linked.length) choiceChildren.push(h('span', { className: 'jw-plan-requests' }, `合并请求 · ${linked.map(request => request.requestId).filter(Boolean).join('、')}`))
         const choice = h('button', {
           type: 'button', className: `jw-plan-choice${selected?.id === plan?.id ? ' is-selected' : ''}`,
-          'aria-pressed': selected?.id === plan?.id, disabled: !!busy, onClick: () => setSelectedId(plan?.id || ''),
+          'aria-pressed': selected?.id === plan?.id, disabled: !!busy,
+          onClick: () => { setSelectedId(plan?.id || ''); setVisibleNodeCount(8); setFocusedRequestId('') },
         }, ...choiceChildren)
         return h('li', { key: plan?.id }, choice)
       })
-      const planList = plans.length
-        ? h('ul', { className: 'jw-plan-list' }, ...planItems)
-        : h(EmptyState, { title: '还没有计划', detail: '提交一个目标后，Router 会整理任务与依赖。' })
-      const requestItems = requests.map((request, index) => {
+      const planList = filteredPlans.length
+        ? h(React.Fragment, null,
+          h('ul', { className: 'jw-plan-list' }, ...planItems),
+          filteredPlans.length > visiblePlans.length && h('button', { type: 'button', className: 'jw-button jw-button-quiet jw-list-more', disabled: !!busy, onClick: () => setVisiblePlanCount(count => count + 8) }, `继续显示计划 · ${visiblePlans.length}/${filteredPlans.length}`))
+        : h(EmptyState, { title: plans.length ? '没有符合条件的计划' : '还没有计划', detail: plans.length ? '调整分类、搜索词或计划状态。' : '提交一个目标后，Router 会整理任务与依赖。' })
+
+      const visibleRequests = filteredRequests.slice(0, visibleRequestCount)
+      const requestItems = visibleRequests.map((request, index) => {
         const title = h('div', { className: 'jw-request-title' },
           h('strong', null, request?.goal || request?.title || '规划请求'), h(StatusTag, { value: request?.status }))
         const ids = [request?.taskId && `任务 ${request.taskId}`, request?.planId && `计划 ${request.planId}`, request?.requestId && `请求 ${request.requestId}`].filter(Boolean)
+        const lastEvent = request?.lastEvent
+        const lastEventText = lastEvent ? `最近本地事件 · ${lastEvent.seq} · ${lastEvent.type}${lastEvent.status ? ` · ${statusLabel(lastEvent.status)}` : ''}` : '暂无本地事件'
         const meta = h('p', { className: 'jw-muted' }, ids.join(' · ') || '等待 Router 回执')
-        return h('li', { key: request?.requestId || `${request?.taskId || 'request'}-${index}` }, title, meta)
+        return h('li', { id: `jw-request-${request?.requestId || index}`, tabIndex: -1, className: focusedRequestId === request?.requestId ? 'is-focused' : '', key: request?.requestId || `${request?.taskId || 'request'}-${index}` },
+          title, meta, h('p', { className: 'jw-plan-event' }, lastEventText),
+          h('button', { type: 'button', className: 'jw-button jw-button-quiet jw-request-locate', disabled: !!busy, onClick: () => locateRequest(request.requestId) }, '定位请求'))
       })
-      const requestList = requests.length
-        ? h('ol', { className: 'jw-request-list' }, ...requestItems)
-        : h(EmptyState, { title: '暂无规划请求', detail: '提交目标后，回执会保留在这里。' })
+      const requestList = filteredRequests.length
+        ? h(React.Fragment, null,
+          h('ol', { className: 'jw-request-list' }, ...requestItems),
+          filteredRequests.length > visibleRequests.length && h('button', { type: 'button', className: 'jw-button jw-button-quiet jw-list-more', disabled: !!busy, onClick: () => setVisibleRequestCount(count => count + 8) }, `继续显示请求 · ${visibleRequests.length}/${filteredRequests.length}`))
+        : h(EmptyState, { title: requests.length ? '没有符合条件的未合并请求' : '暂无规划请求', detail: requests.length ? '已提交到计划的请求会显示在对应计划卡片中。' : '提交目标后，未提交的 Router 回执会保留在这里。' })
       const overview = h('div', { className: 'jw-overview-grid' },
-        h(Panel, { title: '计划', note: `${plans.length} 项` }, planList),
-        h(Panel, { title: 'Router 请求', note: `${requests.length} 条` }, requestList))
+        h(Panel, { title: '计划与进度', note: `${filteredPlans.length} 项去重后 · 显示 ${visiblePlans.length}` }, planList),
+        h(Panel, { title: '待提交 Router 请求', note: `${filteredRequests.length} 项 · 显示 ${visibleRequests.length}` }, requestList))
       const requestForm = h('form', { className: 'jw-request-form', onSubmit: submitGoal },
         h('label', { htmlFor: 'jw-goal' }, '提交目标，让 Router 规划'),
         h('div', { className: 'jw-request-row' },
@@ -349,17 +626,39 @@ window.__ModuleLoader__.load({
           h('label', null, '拒绝原因（可选）', h('textarea', { rows: 2, value: reason, disabled: !!busy, onChange: event => { if (!busy) setReason(event.target.value) } })),
           h('button', { type: 'button', className: 'jw-button jw-button-danger', disabled: !sourceReady || !!busy, onClick: confirmPlanReject }, rejectTarget?.phase === 'final' ? '确认拒绝最终交付' : '确认拒绝')))
         const routePanel = nodes.length
-          ? h(Panel, { title: '依赖路线', note: '节点按依赖顺序排列；连线表示协作推进路径。', className: 'jw-route-panel' },
-            h('div', { className: 'jw-route' }, ...nodes.map((node, index) => h(RouteNode, {
+          ? h(Panel, { title: '依赖路线', note: `按依赖顺序排列 · 显示 ${visibleNodes.length}/${nodes.length}`, className: 'jw-route-panel' },
+            h('div', { className: 'jw-route' }, ...visibleNodes.map((node, index) => h(RouteNode, {
               key: node?.id || index, node: { ...node, planId: selected.id }, index, nodeTitles, roleLabels,
               sourceReady, busy, rejectTarget, reason, setReason, safeNode, setSafeNode,
               onReject: startReject,
               onGate: (targetNode, gate, decision, gateReason = '') => decideGate({ ...targetNode, planId: selected.id }, gate, decision, gateReason),
               onRecover: (targetNode, action) => actions.recover(selected.id, targetNode.id, action)
                 .then(() => setSafeNode('')).catch(error => setNotice(`节点恢复失败：${errorMessage(error)}`)),
-            }))))
+            }))),
+            nodes.length > visibleNodes.length && h('button', { type: 'button', className: 'jw-button jw-button-quiet jw-list-more', disabled: !!busy, onClick: () => setVisibleNodeCount(count => count + 8) }, `继续显示节点 · ${visibleNodes.length}/${nodes.length}`))
           : h(Panel, { title: '依赖路线' }, h(EmptyState, { title: '计划还没有节点', detail: '等待 Router 提交包含依赖与验收标准的计划。' }))
         detailChildren.push(routePanel)
+        detailChildren.push(h('section', { className: 'jw-event-section' },
+          h('button', { type: 'button', className: 'jw-button jw-button-quiet', disabled: !sourceReady || !!busy || eventPage.loading, 'aria-expanded': eventOpen, onClick: toggleEvents },
+            eventPage.loading ? '读取中…' : eventOpen ? '收起本地事件' : eventPage.loaded ? '展开本地事件' : '读取本地事件'),
+          eventOpen && h(Panel, { title: '本地事件', note: '仅当前来源与所选计划的白名单摘要；全局水位不等于待办数。', className: 'jw-event-panel' },
+            eventPage.error && h('div', { className: 'jw-notice jw-notice-error', role: 'alert' },
+              h('span', null, `事件读取失败：${eventPage.error}`),
+              h('button', { type: 'button', className: 'jw-button jw-button-quiet', disabled: !!busy || eventPage.loading, onClick: () => loadEvents(false) }, '重试事件读取')),
+            eventPage.events.length
+              ? h('ol', { className: 'jw-event-list' }, ...eventPage.events.map((event, index) => h('li', { key: `${event?.seq ?? index}-${event?.type || 'event'}` },
+                h('strong', null, `#${event?.seq ?? '—'} · ${event?.type || '事件类型未记录'}`),
+                h('span', null, event?.at || '时间未记录'),
+                event?.status && h(StatusTag, { value: event.status }),
+                event?.decision && h('span', { className: 'jw-event-meta' }, `审批：${event.decision}`),
+                event?.nodeId && h('span', { className: 'jw-event-meta' }, `节点 ${event.nodeId}`),
+                event?.requestId && h('span', { className: 'jw-event-meta' }, `请求 ${event.requestId}`))))
+              : eventPage.loading
+                ? h('p', { className: 'jw-muted', role: 'status' }, '正在读取本地事件…')
+                : !eventPage.error && h(EmptyState, { title: eventPage.hasMore ? '这一页没有关联事件' : '暂无可显示的本地事件', detail: eventPage.hasMore ? `扫描游标已到 ${eventPage.nextCursor}，可以继续检查后续事件。` : '当前计划没有可显示的白名单事件。' }),
+            h('div', { className: 'jw-event-pagination' },
+              h('span', { className: 'jw-muted' }, `经纬全局读取水位 ${eventPage.latestSeq} · 已检查到 ${eventPage.nextCursor}`),
+              eventPage.hasMore && h('button', { type: 'button', className: 'jw-button jw-button-quiet', disabled: !!busy || eventPage.loading, onClick: () => loadEvents(false) }, '继续读取事件')))))
         if (Array.isArray(snapshot?.roleSessions) && snapshot.roleSessions.length) {
           const sessions = snapshot.roleSessions.map((session, index) => {
             const sessionId = typeof session?.sessionId === 'string' && session.sessionId.trim() ? session.sessionId : ''
@@ -379,68 +678,114 @@ window.__ModuleLoader__.load({
             className: 'jw-sessions',
           }, h('ul', { className: 'jw-session-list' }, ...sessions)))
         }
-        detail = h('div', { className: 'jw-plan-detail' }, ...detailChildren)
+        detail = h('div', { id: 'jw-plan-detail', tabIndex: -1, className: 'jw-plan-detail' }, ...detailChildren)
       }
 
       const head = h('header', { className: 'jw-page-head' },
         h('div', null, h('p', { className: 'jw-kicker' }, '经纬图'), h('h1', null, '让协作沿路线前进'),
           h('p', { className: 'jw-lead' }, '查看计划依赖、交付进度与需要人工判断的门禁。')),
-        h('div', { className: 'jw-sequence', 'aria-label': `事件序号 ${snapshot?.lastSeq ?? 0}，任务游标 ${snapshot?.taskEventCursor ?? 0}` },
-          h('span', null, `事件 ${snapshot?.lastSeq ?? 0}`), h('span', null, `游标 ${snapshot?.taskEventCursor ?? 0}`)))
+        h('div', { className: 'jw-sequence', 'aria-label': `经纬全局事件序号 ${snapshot?.lastSeq ?? 0}，同砚全局任务事件源游标 ${snapshot?.taskEventCursor ?? 0}；二者都不是当前待办数` },
+          h('span', null, `经纬全局序号 ${snapshot?.lastSeq ?? 0}`), h('span', null, `任务源游标 ${snapshot?.taskEventCursor ?? 0}`),
+          h('span', null, `当前来源待办 ${ownerTodoIds.size} 项`)))
       const pageChildren = [head]
       if (!sourceReady) pageChildren.push(h('p', { className: 'jw-notice', role: 'note' }, '当前没有来源会话，规划与审批操作已停用。请从会话页面打开经纬图。'))
       if (snapshot?.lastError) pageChildren.push(h('p', { className: 'jw-notice jw-notice-error', role: 'status' }, `最近记录：${text(snapshot.lastError)}`))
-      pageChildren.push(requestForm, overview, detail)
+      pageChildren.push(requestForm, inbox, filters, overview, detail)
       return h('div', { className: 'jw-page' }, ...pageChildren)
     }
 
     function ConversationView({ api, sessionId, current, initialSnapshot = null, openSession }) {
       const sourceId = sourceSessionId(sessionId, current)
       const [tab, setTab] = useState('map')
-      const [snapshot, setSnapshot] = useState(initialSnapshot)
-      const [loading, setLoading] = useState(!initialSnapshot)
-      const [error, setError] = useState('')
-      const [busy, setBusy] = useState('')
+      const [snapshotState, setSnapshotState] = useState(() => ({ sourceId, value: initialSnapshot }))
+      const [statusState, setStatusState] = useState(() => ({ sourceId, loading: !initialSnapshot, error: '' }))
+      const [busyState, setBusyState] = useState({})
       const [refreshId, setRefreshId] = useState(0)
+      const mutationSequenceRef = useRef(0)
+      const sourceEpochRef = useRef({ sourceId, value: 0 })
+      const initialSeedRef = useRef({ sourceId, snapshot: initialSnapshot })
+      const initialEffectStartedRef = useRef(false)
+      if (sourceEpochRef.current.sourceId !== sourceId) {
+        sourceEpochRef.current = { sourceId, value: sourceEpochRef.current.value + 1 }
+      }
+      const sourceEpoch = sourceEpochRef.current.value
+      const snapshot = snapshotState.sourceId === sourceId ? snapshotState.value : null
+      const loading = statusState.sourceId === sourceId ? statusState.loading : !snapshot
+      const error = statusState.sourceId === sourceId ? statusState.error : ''
+      const busy = busyState[sourceId]?.value || ''
+      const isCurrentSource = () => sourceEpochRef.current.sourceId === sourceId && sourceEpochRef.current.value === sourceEpoch
 
       async function refresh(quiet = false) {
-        if (!quiet) setLoading(true)
-        setError('')
+        if (!quiet) setStatusState({ sourceId, loading: true, error: '' })
         try {
           const value = await api.snapshot(sourceId)
-          setSnapshot(value)
+          if (isCurrentSource()) {
+            setSnapshotState({ sourceId, value })
+            setStatusState(previous => ({ sourceId, loading: quiet ? previous.sourceId === sourceId && previous.loading : false, error: '' }))
+          }
           return value
         } catch (reason) {
-          setError(errorMessage(reason))
+          if (isCurrentSource()) setStatusState({ sourceId, loading: false, error: errorMessage(reason) })
           throw reason
-        } finally { if (!quiet) setLoading(false) }
+        } finally {
+          if (!quiet && isCurrentSource()) setStatusState(previous => ({ sourceId, loading: false, error: previous.sourceId === sourceId ? previous.error : '' }))
+        }
       }
 
       useEffect(() => {
-        if (initialSnapshot) return undefined
         let alive = true
-        setLoading(true)
-        api.snapshot(sourceId).then(value => { if (alive) { setSnapshot(value); setError('') } })
-          .catch(reason => { if (alive) setError(errorMessage(reason)) })
-          .finally(() => { if (alive) setLoading(false) })
+        const isCurrent = () => alive && isCurrentSource()
+        if (initialSnapshot && initialSnapshot !== initialSeedRef.current.snapshot) {
+          initialSeedRef.current = { sourceId, snapshot: initialSnapshot }
+          setSnapshotState({ sourceId, value: initialSnapshot })
+          setStatusState({ sourceId, loading: false, error: '' })
+          initialEffectStartedRef.current = true
+          return () => { alive = false }
+        }
+        if (!initialEffectStartedRef.current && initialSnapshot) {
+          initialSeedRef.current = { sourceId, snapshot: initialSnapshot }
+          initialEffectStartedRef.current = true
+          return () => { alive = false }
+        }
+        initialEffectStartedRef.current = true
+        setStatusState({ sourceId, loading: true, error: '' })
+        api.snapshot(sourceId).then(value => {
+          if (isCurrent()) {
+            setSnapshotState({ sourceId, value })
+            setStatusState({ sourceId, loading: false, error: '' })
+          }
+        }).catch(reason => {
+          if (isCurrent()) setStatusState({ sourceId, loading: false, error: errorMessage(reason) })
+        })
         return () => { alive = false }
       }, [api, sourceId, refreshId, initialSnapshot])
 
       async function mutate(name, operation, refreshAfter = false) {
-        setBusy(name)
-        setError('')
+        const ownerEpoch = sourceEpoch
+        const mutationToken = ++mutationSequenceRef.current
+        setBusyState(previous => ({ ...previous, [sourceId]: { value: name, token: mutationToken } }))
+        if (isCurrentSource()) setStatusState(previous => ({ sourceId, loading: previous.sourceId === sourceId ? previous.loading : false, error: '' }))
         try {
           const value = await operation()
+          if (!isCurrentSource() || sourceEpochRef.current.value !== ownerEpoch) return value
           if (refreshAfter) await refresh(true)
-          else setSnapshot(value)
+          else setSnapshotState({ sourceId, value })
           return value
         } catch (reason) {
-          setError(errorMessage(reason))
+          if (isCurrentSource()) setStatusState({ sourceId, loading: false, error: errorMessage(reason) })
           throw reason
-        } finally { setBusy('') }
+        } finally {
+          setBusyState(previous => {
+            if (previous[sourceId]?.token !== mutationToken) return previous
+            const next = { ...previous }
+            delete next[sourceId]
+            return next
+          })
+        }
       }
 
       const actions = {
+        events: payload => api.eventSummary({ sourceSessionId: sourceId, ...payload }),
         planning: payload => mutate('planning', () => api.planningRequest({ sourceSessionId: sourceId, ...payload }), true),
         plan: (planId, decision, reason, phase) => mutate(`plan:${planId}`, () => api.planDecision({ sourceSessionId: sourceId, planId, decision, decisionId: makeId(), ...(phase ? { phase } : {}), ...(reason ? { reason } : {}) })),
         gate: (planId, nodeId, gateId, decision, reason) => mutate(`gate:${gateId}`, () => api.gateDecision({ sourceSessionId: sourceId, planId, nodeId, gateId, decision, decisionId: makeId(), ...(reason ? { reason } : {}) })),
@@ -464,7 +809,7 @@ window.__ModuleLoader__.load({
               setTab(WORKSPACE_TABS[next][0])
               event.currentTarget?.parentElement?.querySelectorAll?.('[role="tab"]')?.[next]?.focus?.()
             },
-          }, label))),
+          }, h(WorkspaceIcon, { id }), h('span', { className: 'jw-tab-label' }, label)))),
         h('div', { id: 'jw-workspace', role: 'tabpanel', 'aria-labelledby': `jw-tab-${tab}`, className: 'jw-workspace' },
           tab === 'map' && (loading && !snapshot
             ? h('p', { className: 'jw-loading', role: 'status' }, '正在读取计划与事件…')
@@ -473,7 +818,7 @@ window.__ModuleLoader__.load({
               : h(React.Fragment, null,
                 h('div', { className: 'jw-toolbar' }, error && h('p', { className: 'jw-notice jw-notice-error', role: 'alert' }, error),
                   h('button', { type: 'button', className: 'jw-button jw-button-quiet', disabled: loading, onClick: () => refresh().catch(() => {}) }, loading ? '刷新中…' : '刷新快照')),
-                h(PlanBoard, { snapshot: snapshot || {}, sourceReady: !!sourceId, busy, actions, openSession }))),
+                h(PlanBoard, { key: sourceId || 'no-source', snapshot: snapshot || {}, sourceReady: !!sourceId, sourceSessionId: sourceId, busy, actions, openSession }))),
           tab === 'workers' && h(SettingsView, { api, focus: 'workers' }),
           tab === 'rules' && h(SettingsView, { api, focus: 'rules' })),
       )
@@ -491,7 +836,7 @@ window.__ModuleLoader__.load({
       async function refreshConfigurationLock() {
         setLockState({ loading: true, error: '', snapshot: null })
         try {
-          const snapshot = await api.snapshot(null)
+          const snapshot = await api.settingsLock()
           setLockState({ loading: false, error: '', snapshot })
           return snapshot
         } catch (reason) {
@@ -506,7 +851,7 @@ window.__ModuleLoader__.load({
         api.getSettings().then(result => { if (alive) { setValue(result); setError('') } })
           .catch(reason => { if (alive) setError(errorMessage(reason)) })
           .finally(() => { if (alive) setLoading(false) })
-        api.snapshot(null).then(snapshot => {
+        api.settingsLock().then(snapshot => {
           if (alive) setLockState({ loading: false, error: '', snapshot })
         }).catch(reason => {
           if (alive) setLockState({ loading: false, error: errorMessage(reason), snapshot: null })
@@ -518,7 +863,15 @@ window.__ModuleLoader__.load({
       const providers = value?.providers || []
       const presets = value?.presets || []
       const workflowPresets = Array.isArray(value?.rolePresets) ? value.rolePresets : []
-      const configurationLocked = lockState.loading || Boolean(lockState.error) || isConfigurationLocked(lockState.snapshot)
+      const configurationLocked = lockState.loading || Boolean(lockState.error) || typeof lockState.snapshot?.locked !== 'boolean' || lockState.snapshot.locked
+      const lockReason = lockState.snapshot?.reasonCode === 'active-work' ? '存在未完成的规划或计划'
+        : lockState.snapshot?.reasonCode === 'unlocked' ? '当前没有未完成工作' : '执行状态暂不可确认'
+      const settingsRevision = Number.isSafeInteger(lockState.snapshot?.settingsRevision) ? lockState.snapshot.settingsRevision : '未知'
+      const lockMessage = lockState.loading ? '正在读取最小执行锁状态，配置暂时只读。'
+        : lockState.error ? `配置锁状态暂不可用：${lockState.error}`
+          : typeof lockState.snapshot?.locked !== 'boolean' ? `配置锁状态未知，设置保持只读。设置修订号 ${settingsRevision}。`
+            : lockState.snapshot.locked ? `当前执行配置已锁定：${lockReason}。设置修订号 ${settingsRevision}。`
+              : `当前执行配置未锁定。设置修订号 ${settingsRevision}。`
       const executionDisabled = configurationLocked || busy
       const [pendingWorkflowId, setPendingWorkflowId] = useState('')
       function requestWorkflowChange(nextId) {
@@ -636,10 +989,10 @@ window.__ModuleLoader__.load({
           h('p', { className: 'jw-lead' }, '设置仅在保存后生效；角色权限与命令白名单由经纬后端校验。')),
           h('div', { className: 'jw-savebar' }, saved && h('span', { className: 'jw-saved', role: 'status' }, '设置已保存'),
             h('button', { className: 'jw-button jw-button-primary', type: 'submit', disabled: executionDisabled }, busy ? '保存中…' : '保存设置'))),
-        (lockState.error || lockState.loading || configurationLocked) && h('section', { className: `jw-notice${lockState.error ? ' jw-notice-error' : ''}`, role: lockState.error ? 'alert' : 'status' },
+        h('section', { className: `jw-notice${lockState.error ? ' jw-notice-error' : ''}`, role: lockState.error ? 'alert' : 'status' },
           lockState.error
-            ? h(React.Fragment, null, h('span', null, `配置锁状态暂不可用：${lockState.error}`), h('button', { id: 'jw-refresh-lock', type: 'button', className: 'jw-button jw-button-quiet', disabled: lockState.loading || busy, onClick: () => refreshConfigurationLock().catch(() => {}) }, '重试锁状态'))
-            : h('span', null, lockState.loading ? '正在读取全局执行锁，配置暂时只读。' : `当前执行配置已锁定：${lockState.snapshot?.configurationLockReason || '存在未完成的规划或计划'}。`)),
+            ? h(React.Fragment, null, h('span', null, lockMessage), h('button', { id: 'jw-refresh-lock', type: 'button', className: 'jw-button jw-button-quiet', disabled: lockState.loading || busy, onClick: () => refreshConfigurationLock().catch(() => {}) }, '重试锁状态'))
+            : h('span', null, lockMessage)),
         h('fieldset', { className: 'jw-config-controls', disabled: executionDisabled },
           error && h('p', { className: 'jw-notice jw-notice-error', role: 'alert' }, error),
           showWorkers && h('div', { className: 'jw-config-section' },

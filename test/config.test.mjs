@@ -107,11 +107,29 @@ test('command checks reject path escape, unknown fields and duplicate ids', () =
   assert.throws(() => normalizeSettings({ ...defaults, commandChecks: [check, check] }), /ids must be unique/)
 })
 
+test('command working directories reject rooted and drive-qualified paths on every platform', () => {
+  const defaults = defaultSettings()
+  const check = { id: 'paths', executable: 'node', args: [], workingDirectory: '.' }
+  const normalize = workingDirectory => normalizeSettings({ ...defaults, commandChecks: [{ ...check, workingDirectory }] })
+  for (const directory of ['C:relative', 'C:', 'C:\\absolute', 'C:/absolute', '/absolute', '\\absolute', '\\\\server\\share', '//server/share', '../outside', '..\\outside', 'src/../outside', '']) {
+    assert.throws(() => normalize(directory), /stay within repoPath/, `must reject ${JSON.stringify(directory)}`)
+  }
+  for (const directory of ['.', 'src', 'src/nested', 'src\\nested', '中文/测试目录']) {
+    assert.equal(normalize(directory).commandChecks[0].workingDirectory, directory)
+  }
+})
+
 test('settings resolve under DSH_HOME and save atomically for restart', async t => {
-  assert.equal(resolveSettingsFile({}, { DSH_HOME: 'E:\\dsh-data' }, 'C:\\home'), path.join('E:\\dsh-data', '.dsh', 'dsh-jingwei', 'settings.json'))
-  const file = path.join(await withTemp(t), 'state', 'settings.json')
+  const root = await withTemp(t)
+  const data = path.join(root, 'data')
+  const home = path.join(root, 'home')
+  assert.equal(resolveSettingsFile({}, { DSH_HOME: data }, home), path.join(data, '.dsh', 'dsh-jingwei', 'settings.json'))
+  if (process.platform === 'win32') {
+    assert.equal(resolveSettingsFile({}, { DSH_HOME: 'E:\\dsh-data' }, 'C:\\home'), path.join('E:\\dsh-data', '.dsh', 'dsh-jingwei', 'settings.json'))
+  }
+  const file = path.join(root, 'state', 'settings.json')
   const input = defaultSettings()
-  input.repoPath = 'D:\\sample\\repo'
+  input.repoPath = path.join(root, 'sample', 'repo')
   const saved = await saveSettings(file, input)
   assert.equal(saved.repoPath, input.repoPath)
   assert.equal(JSON.parse(await readFile(file, 'utf8')).schemaVersion, 2)

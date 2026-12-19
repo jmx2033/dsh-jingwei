@@ -402,7 +402,7 @@ export function reduceJingweiEvent(inputState, eventInput) {
       routerSessionId: request.routerSessionId,
       ...(request.workflowSnapshot ? { workflowSnapshot: request.workflowSnapshot } : {}),
     })
-    if (path.resolve(plan.repoPath) !== path.resolve(request.repoPath)) throw new TypeError('planning submission repository conflict')
+    if (path.relative(request.repoPath, plan.repoPath) !== '') throw new TypeError('planning submission repository conflict')
     if (request.planId) {
       if (request.planId !== plan.id || request.submission !== JSON.stringify(plan)) throw new TypeError('planning submission content conflict')
     } else {

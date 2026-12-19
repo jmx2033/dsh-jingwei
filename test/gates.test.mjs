@@ -36,6 +36,18 @@ test('runs an allowlisted executable with literal argv and captures bounded outp
   assert.ok(Buffer.byteLength(result.output, 'utf8') <= GATE_OUTPUT_LIMIT_BYTES)
 })
 
+test('runs a command from a native repo-relative directory containing spaces and Unicode', async t => {
+  const repo = await withRepo(t)
+  const relativeDirectory = path.join('src', '路径 with spaces')
+  const directory = path.join(repo, relativeDirectory)
+  await mkdir(directory)
+  const settings = configured(repo, { workingDirectory: relativeDirectory, args: ['-e', 'process.stdout.write(process.cwd())'] })
+  const result = await runCommandGate(settings, gate(), repo)
+  assert.equal(result.status, 'passed')
+  assert.equal(result.exitCode, 0)
+  assert.equal(path.relative(directory, result.output), '')
+})
+
 test('reports nonzero exit codes as failed checks', async t => {
   const repo = await withRepo(t)
   const settings = configured(repo, { args: ['-e', 'process.stderr.write("bad"); process.exit(7)'] })
