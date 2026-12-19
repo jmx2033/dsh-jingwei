@@ -136,7 +136,7 @@ function normalizeCommandCheck(input, index) {
   const args = textList(value.args, `commandChecks[${index}].args`, 64, 1000)
   const workingDirectory = text(value.workingDirectory, `commandChecks[${index}].workingDirectory`, 512, '.')
   const cwdParts = workingDirectory.replaceAll('\\', '/').split('/')
-  if (!workingDirectory || path.isAbsolute(workingDirectory) || cwdParts.includes('..')) {
+  if (!workingDirectory || cwdParts[0] === '' || /^[a-z]:/i.test(workingDirectory) || cwdParts.includes('..')) {
     throw new TypeError(`commandChecks[${index}].workingDirectory must stay within repoPath`)
   }
   const timeoutMs = value.timeoutMs ?? 120_000

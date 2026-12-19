@@ -29,6 +29,17 @@
 
 角色默认 `read`，写入范围为空。需要写入时，应只给对应角色配置明确的仓库相对 `writeScopes`。Router 始终只读。全局最多运行一个 Worker 节点。
 
+## 工作台（S1 已验收）
+
+以下描述当前源码。S1 的实现与返修已通过独立复核，Windows 回归、真实 React/浏览器夹具及 [Linux 验收工作流](https://github.com/jmx2033/dsh-jingwei/actions/runs/50456047027) 已通过；S1 行为验收已通过；当前 DSH 宿主的加载与接线仍未验证，保留在 R0-03 联调中，不据此宣称新安装就绪。
+
+- 经纬图、百工、绳墨保留文字页签，配统一线性 SVG 图标；图标不重复进入辅助技术的朗读内容。
+- “待我处理”集中列出审批、人工/评审门禁、受阻计划与节点、Router 异常。点击定位到已有操作，不代替 owner 决策。
+- 计划与 Router 请求可按待处理、进行中、历史和状态筛选，也可搜索标题、目标、planId、requestId。已有计划的规划请求合并到该计划，搜索在列表分页之前执行。
+- “经纬全局序号”是 journal 水位，“任务源游标”是同砚事件源位置，都不是当前来源的待办数量。当前来源待办另行计数。
+- 事件详情在点击“读取本地事件”后才请求，只返回当前 owner 和所选计划的白名单摘要，不返回原始事件正文。没有匹配事件的页面仍可能有后续数据，可继续读取；读取失败可重试。
+- 缺少可信来源时不显示计划或请求详情。设置页只读取配置锁的最小字段；锁状态不可确认时保持只读。切换来源后旧请求回包不能覆盖新来源的快照或事件列表。
+
 ## 审批与绳墨
 
 - 计划默认需要人工审批；最终交付默认需要再次审批。两种决策都绑定创建请求的主会话；最终审批状态会在重启后保持等待并锁定执行设置。
@@ -55,10 +66,14 @@ $DSH_HOME/.dsh/dsh-jingwei/journal.jsonl
 在插件目录运行：
 
 ```powershell
+npm ci --ignore-scripts
 node --test --test-isolation=none test/*.test.mjs
+node --test --test-isolation=none test/client-react.test.mjs
 node scripts/check-package-files.mjs
 node scripts/demo.mjs --scenario all
 ```
+
+[真实 React DOM 回归](test/client-react.test.mjs) 使用固定的开发依赖 React、React DOM 与 jsdom，不依赖宿主提供 React。它验证状态、焦点和异步生命周期，不验证真实浏览器布局或当前宿主加载；原有 DOM/Hook shim 测试与浏览器夹具也不能替代这两项证据。分发包没有新增运行时依赖。
 
 演示脚本输出六种工作流的确定性、未执行计划预览，包含节点角色、依赖、验收条件和门禁，不会调用模型、运行命令或写仓库。
 

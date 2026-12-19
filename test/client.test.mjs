@@ -59,11 +59,11 @@ function makeReact() {
   return React
 }
 
-function loadPlugin() {
+function loadPlugin({ document } = {}) {
   const React = makeReact()
   let registration
   const window = { crypto: { randomUUID: () => 'generated-id' }, __ModuleLoader__: { load(value) { registration = value } } }
-  vm.runInNewContext(source, { window, console, Date, Math, JSON, Map, Set, String, Array, Object, Promise })
+  vm.runInNewContext(source, { window, console, Date, Math, JSON, Map, Set, String, Array, Object, Promise, document })
   const plugin = registration.factory(name => name === 'react' ? React : undefined)
   return { React, plugin, registration }
 }
@@ -189,6 +189,8 @@ test('routes every public operation through jingwei RPC with the specified paylo
   const response = {
     'jingwei/styles': '.jw-shell {}',
     'jingwei/snapshot': { settings: {}, plans: [], planningRequests: [], roleSessions: [], taskEventCursor: 4, lastSeq: 8, lastError: '' },
+    'jingwei/events/summary': { events: [], after: 0, nextCursor: 0, latestSeq: 0, hasMore: false },
+    'jingwei/settings/lock': { locked: false, reasonCode: 'unlocked', settingsRevision: 1 },
     'jingwei/settings/get': { settings: { revision: 1 }, providers: [], presets: [] },
     'jingwei/settings/update': { settings: { revision: 2 }, providers: [], presets: [] },
     'jingwei/planning/request': { requestId: 'r1', taskId: 't1', status: 'queued' },
@@ -203,6 +205,9 @@ test('routes every public operation through jingwei RPC with the specified paylo
   await api.styles()
   await api.snapshot('session-a')
   await api.snapshot('')
+  const eventSummary = { sourceSessionId: 'session-a', planId: 'p1', after: 17, limit: 50 }
+  await api.eventSummary(eventSummary)
+  await api.settingsLock()
   await api.getSettings()
   const settings = { maxAttempts: 2 }
   await api.updateSettings(settings)
@@ -218,6 +223,8 @@ test('routes every public operation through jingwei RPC with the specified paylo
     ['/api', 'jingwei/styles', null],
     ['/api', 'jingwei/snapshot', { sourceSessionId: 'session-a' }],
     ['/api', 'jingwei/snapshot', null],
+    ['/api', 'jingwei/events/summary', { sourceSessionId: 'session-a', planId: 'p1', after: 17, limit: 50 }],
+    ['/api', 'jingwei/settings/lock', null],
     ['/api', 'jingwei/settings/get', null],
     ['/api', 'jingwei/settings/update', { settings }],
     ['/api', 'jingwei/planning/request', request],
@@ -343,7 +350,7 @@ async function setupSettings({ data = fixtureSettings(), snapshot = { configurat
   const calls = []
   const api = {
     getSettings: async () => structuredClone(data),
-    snapshot: async source => { calls.push(['snapshot', source]); return snapshot },
+    settingsLock: async () => { calls.push(['settingsLock']); return { locked: snapshot.configurationLocked === true, reasonCode: 'active-work', settingsRevision: 1 } },
     updateSettings: async settings => { calls.push(['update', settings]); return { ...data, settings } },
     ...overrides,
   }
@@ -378,7 +385,7 @@ test('settings show all six workflow choices, professional roles, phases, and ac
   assert.match(copy, /技术架构师/)
   assert.match(copy, /发布准备与最终审批/)
   assert.doesNotMatch(copy, /三位 Worker|三位角色/)
-  assert.ok(view.calls.some(([kind, source]) => kind === 'snapshot' && source === null), 'configuration lock must be read globally')
+  assert.ok(view.calls.some(([kind]) => kind === 'settingsLock'), 'configuration lock must use the metadata-only endpoint')
   for (const { element } of controlRows(tree)) {
     if (element.type === 'button') continue
     assert.ok(element.props['aria-label'] || elements(tree).some(label => label.type === 'label' && (label.props.htmlFor === element.props.id || elements(label).includes(element))), `missing accessible label: ${element.props.id || element.type}`)
@@ -434,7 +441,7 @@ test('active planning or plans lock every execution setting but not plan approva
   const executionControls = controlRows(tree).filter(({ element }) => !['jw-refresh-lock'].includes(element.props.id))
   assert.ok(executionControls.length > 20)
   assert.ok(executionControls.every(row => row.disabled), 'all execution editors and save actions must be locked')
-  assert.match(elements(tree).map(elementText).join(' '), /存在进行中的规划请求/)
+  assert.match(elements(tree).map(elementText).join(' '), /存在未完成的规划或计划/)
   await tree.props.onSubmit({ preventDefault() {} })
   assert.equal(view.calls.filter(([kind]) => kind === 'update').length, 0)
   const board = view.plugin.__test.PlanBoard({ snapshot: { configurationLocked: true, plans: [{ id: 'p', title: '人工审批', status: 'awaitingApproval', nodes: [] }] }, sourceReady: true, busy: '', actions: {} })
@@ -443,7 +450,7 @@ test('active planning or plans lock every execution setting but not plan approva
 
 test('configuration lock lookup failure is fail-closed and can be retried', async () => {
   let count = 0
-  const view = await setupSettings({ api: { snapshot: async () => { if (count++ === 0) throw new Error('lock offline'); return { configurationLocked: false } } } })
+  const view = await setupSettings({ api: { settingsLock: async () => { if (count++ === 0) throw new Error('lock offline'); return { locked: false } } } })
   const tree = view.render()
   const controls = controlRows(tree)
   assert.ok(controls.filter(row => row.element.props.id !== 'jw-refresh-lock').every(row => row.disabled))
@@ -547,4 +554,122 @@ test('paper layout retains responsive, focus and minimum touch target rules', ()
 test('progress and artifact descriptions span the card width', () => {
   assert.match(css, /\.jw-progress-list p\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s)
   assert.match(css, /\.jw-artifact-list p,\s*\.jw-artifact-list a\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/s)
+})
+
+
+test('workbench deduplicates submitted requests and separates history and human work', () => {
+  const { React, plugin } = loadPlugin()
+  const plans = [
+    { id: 'p-approve', title: '初审计划', status: 'awaitingApproval', nodes: [] },
+    { id: 'p-command', title: '命令运行', status: 'active', nodes: [{ id: 'n-command', status: 'awaitingGate', gates: [{ type: 'command', status: 'pending' }] }] },
+    { id: 'p-history', title: '历史计划', status: 'completed', nodes: [] },
+  ]
+  const view = React.renderer(plugin.__test.PlanBoard, { sourceReady: true, sourceSessionId: 'session-a', busy: '', actions: {}, snapshot: { plans, planningRequests: [
+    { requestId: 'linked-request', planId: 'p-approve', status: 'submitted', goal: '已转计划' },
+    { requestId: 'pending-submission', status: 'awaitingSubmission', goal: 'Router 待补交' },
+  ] } })
+  let tree = view.render()
+  assert.equal(elements(tree).filter(e => e.type === 'button' && e.props.className === 'jw-inbox-item').length, 2)
+  assert.equal(elements(tree).filter(e => e.type === 'li' && e.props['data-request-id'] === 'linked-request').length, 0)
+  assert.match(elementText(tree), /待补交计划/)
+  byId(tree, 'jw-category-filter').props.onChange({ target: { value: 'history' } })
+  tree = view.render()
+  assert.ok(elements(tree).some(e => e.props.className?.includes('jw-plan-choice') && elementText(e).includes('历史计划')))
+  byId(tree, 'jw-history-search').props.onChange({ target: { value: 'linked-request' } })
+  byId(tree, 'jw-category-filter').props.onChange({ target: { value: 'all' } })
+  assert.ok(elements(view.render()).some(e => e.props.className?.includes('jw-plan-choice') && elementText(e).includes('初审计划')))
+})
+
+test('workbench loads owner event pages on demand, retries errors, and ignores old owner responses', async () => {
+  const { React, plugin } = loadPlugin()
+  const calls = []
+  let release
+  let fail = true
+  const renderer = React.renderer(plugin.__test.PlanBoard, {
+    sourceReady: true, sourceSessionId: 'session-a', busy: '',
+    snapshot: { lastSeq: 120, taskEventCursor: 19, plans: [{ id: 'plan-a', title: 'Owner A', status: 'active', nodes: [] }] },
+    actions: { events: payload => { calls.push(payload); if (fail) return Promise.reject(new Error('events offline')); return new Promise(resolve => { release = resolve }) } },
+  })
+  let tree = renderer.render()
+  assert.equal(calls.length, 0, 'the event endpoint must remain lazy')
+  const initialText = elements(tree).map(elementText).join(' ')
+  assert.match(initialText, /经纬全局序号 120/)
+  assert.match(initialText, /任务源游标 19/)
+  button(tree, '读取本地事件').props.onClick()
+  assert.equal(calls.length, 1)
+  assert.equal(JSON.stringify(calls[0]), JSON.stringify({ planId: 'plan-a', after: 0, limit: 50 }))
+  await renderer.flush()
+  tree = renderer.render()
+  assert.match(elements(tree).map(elementText).join(' '), /events offline/)
+  fail = false
+  button(tree, '重试事件读取').props.onClick()
+  assert.equal(calls.length, 2)
+  const oldRelease = release
+  tree = renderer.render()
+  assert.ok(button(tree, '读取中…'))
+  tree = renderer.render({ sourceSessionId: 'session-b', snapshot: { lastSeq: 200, taskEventCursor: 27, plans: [{ id: 'plan-b', title: 'Owner B', status: 'active', nodes: [] }] } })
+  oldRelease({ events: [{ seq: 111, at: '2026-12-18T10:00:00+08:00', type: 'plan.updated', planId: 'plan-a', status: 'active' }], after: 0, nextCursor: 111, latestSeq: 120, hasMore: false })
+  await renderer.flush()
+  tree = renderer.render()
+  const ownerBText = elements(tree).map(elementText).join(' ')
+  assert.doesNotMatch(ownerBText, /plan\.updated|Owner A/)
+  assert.match(ownerBText, /经纬全局序号 200/)
+  assert.match(ownerBText, /任务源游标 27/)
+})
+
+test('workspace tabs keep text labels and hide their inline SVG icons from assistive technology', () => {
+  const { React, plugin } = loadPlugin()
+  const tree = React.renderer(plugin.__test.ConversationView, { api: {}, sessionId: 'session-owner', initialSnapshot: { plans: [] } }).render()
+  const tabs = elements(tree).filter(element => element.props.role === 'tab')
+  assert.deepEqual(tabs.map(elementText), ['经纬图', '百工', '绳墨'])
+  for (const tab of tabs) {
+    const icon = elements(tab).find(element => element.type === 'svg')
+    assert.ok(icon, `missing inline SVG for ${elementText(tab)}`)
+    assert.equal(icon.props['aria-hidden'], true)
+    assert.equal(icon.props.focusable, 'false')
+  }
+})
+
+test('inbox plan location focuses a real focusable plan detail target', async () => {
+  let tree
+  const focused = []
+  const document = {
+    getElementById(id) {
+      if (!elements(tree).some(element => element.props.id === id)) return null
+      return { scrollIntoView() {}, focus() { focused.push(id) } }
+    },
+  }
+  const { React, plugin } = loadPlugin({ document })
+  const renderer = React.renderer(plugin.__test.PlanBoard, {
+    snapshot: { plans: [{ id: 'focus-plan', title: '待审批计划', goal: '审批计划', repoPath: 'D:/repo', status: 'awaitingApproval', nodes: [] }], planningRequests: [] },
+    sourceReady: true,
+    busy: '',
+    actions: {},
+  })
+  tree = renderer.render()
+  const inboxItem = elements(tree).find(element => element.props.className === 'jw-inbox-item')
+  assert.ok(inboxItem, 'the pending plan must appear in the inbox')
+  inboxItem.props.onClick()
+  tree = renderer.render()
+  await renderer.flush()
+  assert.deepEqual(focused, ['jw-plan-detail'])
+})
+test('a mutation response from the previous owner cannot replace the newly selected snapshot', async () => {
+  const { React, plugin } = loadPlugin()
+  const snapshotA = { plans: [{ id: 'plan-a', title: 'Owner A plan', status: 'awaitingApproval', nodes: [] }], planningRequests: [] }
+  const snapshotB = { plans: [{ id: 'plan-b', title: 'Owner B plan', status: 'active', nodes: [] }], planningRequests: [] }
+  let release
+  const renderer = React.renderer(plugin.__test.ConversationView, {
+    sessionId: 'session-a', initialSnapshot: snapshotA,
+    api: { planDecision: () => new Promise(resolve => { release = resolve }) },
+  })
+  button(renderer.render(), '批准计划').props.onClick()
+  renderer.render({ sessionId: 'session-b', initialSnapshot: snapshotB })
+  release(snapshotA)
+  await renderer.flush()
+  assert.match(elements(renderer.render()).map(elementText).join(' '), /Owner B plan/)
+  assert.doesNotMatch(elements(renderer.render()).map(elementText).join(' '), /Owner A plan/)
+  renderer.render({ sessionId: 'session-a', initialSnapshot: snapshotA })
+  await renderer.flush()
+  assert.equal(button(renderer.render(), '批准计划').props.disabled, false, 'a resolved old-owner mutation must not leave its owner locked')
 })

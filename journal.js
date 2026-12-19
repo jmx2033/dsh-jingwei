@@ -130,22 +130,28 @@ export class JingweiJournal {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > JOURNAL_REPLAY_MAX_LIMIT) {
       throw new RangeError(`limit must be from 1 to ${JOURNAL_REPLAY_MAX_LIMIT}`)
     }
-    const events = this.#events.filter(event => event.seq > after).slice(0, limit)
-    const hasMore = this.#events.some(event => event.seq > (events.at(-1)?.seq ?? after))
+    const start = Math.min(after, this.#sequence)
+    const events = this.#events.slice(start, start + limit)
+    const nextCursor = events.length ? events.at(-1).seq : this.#sequence
+    const hasMore = nextCursor < this.#sequence
     return {
       version: JOURNAL_VERSION,
       events: clone(events),
       after,
-      nextCursor: hasMore ? events.at(-1).seq : this.#sequence,
+      nextCursor,
       latestSeq: this.#sequence,
       hasMore,
     }
   }
 
-  async replayState() {
+  async replayState({ onEvent } = {}) {
     if (!this.#loaded) throw new Error('journal must be initialized before replay')
+    if (onEvent !== undefined && typeof onEvent !== 'function') throw new TypeError('replay observer must be a function')
     let state = createInitialState()
-    for (const event of this.#events) state = reduceJingweiEvent(state, event)
+    for (const event of this.#events) {
+      state = reduceJingweiEvent(state, event)
+      onEvent?.(event, state)
+    }
     return state
   }
 }

@@ -9,7 +9,7 @@ import { registerRpc } from '../rpc.js'
 const SOURCE_ID = 'session-owner-1'
 const OTHER_ID = 'session-owner-2'
 const ENDPOINTS = [
-  'styles', 'snapshot', 'settings/get', 'settings/update', 'planning/request',
+  'styles', 'snapshot', 'events/summary', 'settings/lock', 'settings/get', 'settings/update', 'planning/request',
   'plan/decision', 'gate/decision', 'node/recover',
 ]
 
@@ -59,6 +59,10 @@ function makeHarness({ runtimeOverrides = {}, serviceOverrides = {} } = {}) {
         { id: 'plan-other', sourceSessionId: OTHER_ID },
       ]
       return { plans: filter.sourceSessionId ? plans.filter(row => row.sourceSessionId === filter.sourceSessionId) : plans }
+    },
+    async eventSummary(payload) {
+      calls.push({ method: 'eventSummary', args: [payload] })
+      return { events: [], after: payload.after, nextCursor: payload.after, latestSeq: payload.after, hasMore: false }
     },
     async getSettings() {
       calls.push({ method: 'getSettings', args: [] })
@@ -171,24 +175,36 @@ test('rejects method confusion and unknown fields in both envelope and payload',
   assert.equal(harness.calls.some(call => call.method === 'getSettings'), false)
 })
 
-test('passes explicit snapshot filters and treats null as the global view', async () => {
+test('verifies snapshot sources and never exposes a global UI view', async () => {
   const harness = makeHarness()
   const response = await send(harness, 'snapshot', { sourceSessionId: SOURCE_ID })
   const body = await readRpc(response)
   assert.deepEqual(body.result.value.plans, [{ id: 'plan-owner', sourceSessionId: SOURCE_ID }])
 
   const unfiltered = await send(harness, 'snapshot', {})
-  assert.equal((await readRpc(unfiltered)).result.value.plans.length, 2)
+  assert.equal((await readRpc(unfiltered)).result.value.plans.length, 0)
   const global = await send(harness, 'snapshot', { sourceSessionId: null })
-  assert.equal((await readRpc(global)).result.value.plans.length, 2)
+  assert.equal((await readRpc(global)).result.value.plans.length, 0)
   assert.deepEqual(harness.calls.filter(call => call.method === 'snapshot'), [
     { method: 'snapshot', args: [{ sourceSessionId: SOURCE_ID }] },
-    { method: 'snapshot', args: [{}] },
-    { method: 'snapshot', args: [{}] },
   ])
 
   const invalid = await send(harness, 'snapshot', { sourceSessionId: 1 })
   assertFailure(await readRpc(invalid), 'invalid-input')
+})
+
+test('event summaries require a verified source and accept bounded owner pagination', async () => {
+  const harness = makeHarness()
+  const payload = { sourceSessionId: SOURCE_ID, planId: 'plan-owner', after: 12, limit: 7 }
+  const result = await readRpc(await send(harness, 'events/summary', payload))
+  assert.deepEqual(result.result.value, { events: [], after: 12, nextCursor: 12, latestSeq: 12, hasMore: false })
+  assert.deepEqual(harness.calls.find(call => call.method === 'eventSummary').args[0], payload)
+
+  assertFailure(await readRpc(await send(harness, 'events/summary', { ...payload, sourceSessionId: OTHER_ID })), 'source-unavailable')
+  assertFailure(await readRpc(await send(harness, 'events/summary', { ...payload, after: -1 })), 'invalid-input')
+  assertFailure(await readRpc(await send(harness, 'events/summary', { ...payload, limit: 101 })), 'invalid-input')
+  assertFailure(await readRpc(await send(harness, 'events/summary', { ...payload, prompt: 'must be rejected' })), 'invalid-input')
+  assert.equal(harness.calls.filter(call => call.method === 'eventSummary').length, 1)
 })
 
 test('planning requires a real main-session agent whose normalized cwd matches settings', async () => {
@@ -322,4 +338,20 @@ test('aborted requests do not reach runtime dispatch', async () => {
   resolveReady()
   assertFailure(await readRpc(await pending), 'aborted')
   assert.equal(harness.calls.some(call => call.method === 'snapshot'), false)
+})
+
+
+test('UI lock reads expose only generic lock metadata and missing-source snapshots stay empty', async () => {
+  const harness = makeHarness({ runtimeOverrides: {
+    async settingsLock() { return { locked: true, reasonCode: 'active-work', settingsRevision: 3 } },
+  } })
+  const locked = await readRpc(await send(harness, 'settings/lock', null))
+  assert.deepEqual(locked.result.value, { locked: true, reasonCode: 'active-work', settingsRevision: 3 })
+  for (const payload of [null, {}, { sourceSessionId: null }]) {
+    const value = (await readRpc(await send(harness, 'snapshot', payload))).result.value
+    assert.deepEqual(value.plans, [])
+    assert.deepEqual(value.planningRequests, [])
+  }
+  assert.equal(harness.calls.some(call => call.method === 'snapshot'), false)
+  assertFailure(await readRpc(await send(harness, 'snapshot', { sourceSessionId: OTHER_ID })), 'source-unavailable')
 })

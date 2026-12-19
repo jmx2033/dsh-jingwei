@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createPlan } from '../domain.js'
@@ -83,7 +83,7 @@ function fakeSessionCollab() {
   }
 }
 
-async function startRuntime(t, fake, { settingsFile, journalFile, settings } = {}) {
+async function startRuntime(t, fake, { settingsFile, journalFile, settings, journalEvents } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'dsh-jingwei-orchestrator-'))
   const config = {
     settingsFile: settingsFile ?? path.join(dir, 'settings.json'),
@@ -95,6 +95,9 @@ async function startRuntime(t, fake, { settingsFile, journalFile, settings } = {
     initial.pollIntervalMs = 60_000
     await saveSettings(config.settingsFile, initial)
   }
+  if (journalEvents) await writeFile(config.journalFile, journalEvents.map((event, index) => JSON.stringify({
+    schemaVersion: 1, seq: index + 1, at: '2026-12-18T12:00:00.000Z', ...event,
+  }) + '\n').join(''), 'utf8')
   const ctx = {
     get(name) {
       if (name === 'agents') return { get: id => fake.agents.get(id) }
@@ -386,6 +389,254 @@ test('failed command gate reworks on the same Worker session', async t => {
   assert.equal(fake.calls.delegate.length, 3)
   assert.equal(fake.calls.delegate.at(-1).request.targetSessionId, firstRequest.targetSessionId)
   assert.notEqual(fake.calls.delegate.at(-1).request.requestId, firstRequest.requestId)
+})
+
+test('event summaries stay owner-scoped and advance through sparse global journal pages', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'dsh-jingwei-event-summary-'))
+  const config = { settingsFile: path.join(dir, 'settings.json'), journalFile: path.join(dir, 'journal.jsonl') }
+  const settings = defaultSettings()
+  settings.repoPath = process.cwd()
+  settings.pollIntervalMs = 60_000
+  await saveSettings(config.settingsFile, settings)
+  const journal = new JingweiJournal(config.journalFile)
+  await journal.init()
+  const planA = plan('event-plan-a', [{ id: 'node-a', title: '节点 A', roleId: 'implementer', acceptance: ['检查 A'] }])
+  const planB = plan('event-plan-b', [{ id: 'node-b', title: '节点 B', roleId: 'implementer', acceptance: ['检查 B'] }])
+  await journal.append('planning.requested', { requestId: 'event-request-a', ownerSessionId: 'session-owner-a', repoPath: process.cwd(), goal: 'OWNER_A_PRIVATE_GOAL', routerSessionId: 'session-router' })
+  await journal.append('planning.requested', { requestId: 'event-request-b', ownerSessionId: 'session-owner-b', repoPath: process.cwd(), goal: 'OWNER_B_PRIVATE_GOAL', routerSessionId: 'session-router' })
+  await journal.append('planning.submitted', { requestId: 'event-request-a', ownerSessionId: 'session-owner-a', plan: planA })
+  await journal.append('planning.submitted', { requestId: 'event-request-b', ownerSessionId: 'session-owner-b', plan: planB })
+  await journal.append('plan.approval.requested', { planId: planA.id })
+  await journal.append('plan.approval.requested', { planId: planB.id })
+  for (let index = 1; index <= 120; index++) {
+    await journal.append('task.event.skipped', { sourceSeq: index, taskId: `unrelated-task-${index}`, reason: 'unrelated task event' })
+  }
+  await journal.append('plan.status.changed', {
+    planId: planA.id, status: 'active', prompt: 'PRIVATE_PROMPT', commands: ['PRIVATE_COMMAND'], result: { secret: 'PRIVATE_RESULT' },
+  })
+  await journal.append('plan.status.changed', { planId: planB.id, status: 'active' })
+  await journal.append('plan.status.changed', { planId: planA.id, status: 'blocked' })
+
+  const fake = fakeSessionCollab()
+  const ctx = {
+    get(name) {
+      if (name === 'agents') return { get: id => fake.agents.get(id) }
+      if (name === 'sessionCollab') return fake.service
+      return undefined
+    },
+  }
+  const runtime = createJingweiRuntime(ctx, config, { sessionCollab: fake.service, runGate: async () => ({ status: 'passed' }) })
+  await runtime.ready
+  t.after(async () => {
+    await runtime.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const first = await runtime.eventSummary({ sourceSessionId: 'session-owner-a', planId: planA.id, after: 10, limit: 1 })
+  assert.equal(first.events.length, 1)
+  assert.equal(first.events[0].type, 'plan.status.changed')
+  assert.equal(first.events[0].status, 'active')
+  assert.equal(first.events[0].planId, planA.id)
+  assert.equal(first.events[0].requestId, 'event-request-a')
+  assert.ok(first.events[0].seq > 100)
+  assert.equal(first.nextCursor, first.events[0].seq)
+  assert.equal(first.latestSeq, journal.latestSeq)
+  assert.equal(first.hasMore, true)
+  assert.deepEqual(Object.keys(first.events[0]).sort(), ['at', 'planId', 'requestId', 'seq', 'status', 'type'])
+  assert.doesNotMatch(JSON.stringify(first), /PRIVATE_|event-plan-b|session-owner-b/)
+
+  const second = await runtime.eventSummary({ sourceSessionId: 'session-owner-a', planId: planA.id, after: first.nextCursor, limit: 1 })
+  assert.equal(second.events.length, 1)
+  assert.equal(second.events[0].status, 'blocked')
+  assert.ok(second.events[0].seq > first.events[0].seq)
+  assert.equal(second.nextCursor, second.latestSeq)
+  assert.equal(second.hasMore, false)
+  assert.deepEqual((await runtime.eventSummary({ sourceSessionId: 'session-owner-a', planId: planB.id })).events, [])
+  await assert.rejects(runtime.eventSummary({ sourceSessionId: 'session-owner-a', after: -1 }), /after/)
+  await assert.rejects(runtime.eventSummary({ sourceSessionId: 'session-owner-a', limit: 101 }), /limit/)
+})
+
+test('event summaries honor cursor boundaries and the initial watermark while appends race a read', async t => {
+  const fake = fakeSessionCollab()
+  const journalEvents = []
+  for (let index = 1; index <= 101; index++) {
+    const requestId = `boundary-request-${index}`
+    journalEvents.push({ type: 'planning.requested', data: {
+      requestId, ownerSessionId: 'session-boundary', repoPath: process.cwd(), goal: `goal-${index}`, routerSessionId: 'session-router',
+    } })
+    journalEvents.push({ type: 'planning.task.linked', data: { requestId, taskId: `boundary-task-${index}` } })
+  }
+  const { runtime, config } = await startRuntime(t, fake, { journalEvents })
+  const first = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 0, limit: 1 })
+  assert.deepEqual(first.events.map(event => event.seq), [1])
+  assert.equal(first.nextCursor, 1)
+  const edgeCursors = []
+  for (const after of [1, 99, 100, 101]) {
+    const page = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after, limit: 1 })
+    edgeCursors.push(page.events[0].seq)
+  }
+  assert.deepEqual(edgeCursors, [2, 100, 101, 102])
+
+  const page99 = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 0, limit: 99 })
+  assert.equal(page99.events.length, 99)
+  assert.equal(page99.nextCursor, 99)
+  const page100 = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 0, limit: 100 })
+  assert.equal(page100.events.length, 100)
+  assert.equal(page100.nextCursor, 100)
+  assert.equal(page100.hasMore, true)
+  await assert.rejects(runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 0, limit: 101 }), /limit/)
+  const last = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 201, limit: 100 })
+  assert.deepEqual(last.events.map(event => event.seq), [202])
+  assert.equal(last.nextCursor, 202)
+  assert.equal(last.hasMore, false)
+  const empty = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 202, limit: 100 })
+  assert.deepEqual(empty.events, [])
+  assert.equal(empty.nextCursor, 202)
+  await assert.rejects(runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 203, limit: 1 }), /after/)
+
+  const appendJournal = new JingweiJournal(config.journalFile)
+  await appendJournal.init()
+  const originalReadAfter = JingweiJournal.prototype.readAfter
+  let appended = false
+  t.mock.method(JingweiJournal.prototype, 'readAfter', async function (...args) {
+    const page = await originalReadAfter.apply(this, args)
+    if (!appended) {
+      appended = true
+      await appendJournal.append('planning.requested', {
+        requestId: 'boundary-appended', ownerSessionId: 'session-boundary', repoPath: process.cwd(), goal: 'appended-after-start', routerSessionId: 'session-router',
+      })
+    }
+    return page
+  })
+  const raced = await runtime.eventSummary({ sourceSessionId: 'session-boundary', after: 0, limit: 1 })
+  assert.equal(raced.latestSeq, 202)
+  assert.deepEqual(raced.events.map(event => event.seq), [1])
+  assert.equal(appended, true)
+})
+
+test('event summaries advance empty pages by the bounded journal scan budget', async t => {
+  const fake = fakeSessionCollab()
+  const unrelated = Array.from({ length: 1100 }, (_, index) => ({
+    type: 'task.event.skipped',
+    data: { sourceSeq: index + 1, taskId: `unrelated-budget-${index}`, reason: 'not linked to Jingwei' },
+  }))
+  const { runtime } = await startRuntime(t, fake, { journalEvents: unrelated })
+
+  const first = await runtime.eventSummary({ sourceSessionId: 'session-scan-budget', after: 0, limit: 50 })
+  assert.deepEqual(first.events, [])
+  assert.equal(first.nextCursor, 1000, 'the first empty page advances by exactly 1000 scanned events')
+  assert.equal(first.latestSeq, 1100)
+  assert.equal(first.hasMore, true)
+
+  const second = await runtime.eventSummary({ sourceSessionId: 'session-scan-budget', after: first.nextCursor, limit: 50 })
+  assert.deepEqual(second.events, [])
+  assert.equal(second.nextCursor, 1100)
+  assert.equal(second.hasMore, false)
+})
+test('plan-scoped event summaries exclude task events owned by another plan', async t => {
+  const fake = fakeSessionCollab()
+  const planA = plan('scope-plan-a', [{ id: 'node-a', title: '节点 A', roleId: 'implementer', acceptance: ['检查 A'] }])
+  const planB = plan('scope-plan-b', [{ id: 'node-b', title: '节点 B', roleId: 'implementer', acceptance: ['检查 B'] }])
+  const owner = 'session-scope-owner'
+  const journalEvents = [
+    { type: 'planning.requested', data: { requestId: 'scope-request-a', ownerSessionId: owner, repoPath: process.cwd(), goal: 'goal a', routerSessionId: 'session-router' } },
+    { type: 'planning.task.linked', data: { requestId: 'scope-request-a', taskId: 'router-task-a' } },
+    { type: 'planning.submitted', data: { requestId: 'scope-request-a', ownerSessionId: owner, plan: planA } },
+    { type: 'planning.requested', data: { requestId: 'scope-request-b', ownerSessionId: owner, repoPath: process.cwd(), goal: 'goal b', routerSessionId: 'session-router' } },
+    { type: 'planning.task.linked', data: { requestId: 'scope-request-b', taskId: 'router-task-b' } },
+    { type: 'planning.submitted', data: { requestId: 'scope-request-b', ownerSessionId: owner, plan: planB } },
+    { type: 'plan.approval.requested', data: { planId: planA.id } },
+    { type: 'plan.approved', data: { planId: planA.id } },
+    { type: 'plan.approval.requested', data: { planId: planB.id } },
+    { type: 'plan.approved', data: { planId: planB.id } },
+    { type: 'node.dispatch.intent', data: { planId: planA.id, nodeId: 'node-a', attempt: 1, requestId: 'scope-worker-a', workerSessionId: 'session-worker-a' } },
+    { type: 'node.task.linked', data: { planId: planA.id, nodeId: 'node-a', attempt: 1, requestId: 'scope-worker-a', taskId: 'worker-task-a' } },
+    { type: 'node.dispatch.intent', data: { planId: planB.id, nodeId: 'node-b', attempt: 1, requestId: 'scope-worker-b', workerSessionId: 'session-worker-b' } },
+    { type: 'node.task.linked', data: { planId: planB.id, nodeId: 'node-b', attempt: 1, requestId: 'scope-worker-b', taskId: 'worker-task-b' } },
+    { type: 'task.event.skipped', data: { sourceSeq: 1, taskId: 'worker-task-b', reason: 'unrelated plan task' } },
+  ]
+  const { runtime } = await startRuntime(t, fake, { journalEvents })
+
+  const scoped = await runtime.eventSummary({ sourceSessionId: owner, planId: planA.id })
+  assert.equal(scoped.events.some(event => event.planId === planB.id), false)
+  assert.equal(scoped.events.some(event => event.nodeId === 'node-b'), false)
+  assert.equal(scoped.events.some(event => event.type === 'task.event.skipped'), false)
+  const ownerWide = await runtime.eventSummary({ sourceSessionId: owner })
+  assert.ok(ownerWide.events.some(event => event.planId === planB.id && event.nodeId === 'node-b'))
+})
+test('conflicting task associations stay hidden from event summaries and lastEvent', async t => {
+  const fake = fakeSessionCollab()
+  const conflictPlan = plan('plan-conflicting-task', [{ id: 'node-a', title: '节点 A', roleId: 'implementer', acceptance: ['检查 A'] }])
+  const journalEvents = [
+    { type: 'planning.requested', data: { requestId: 'conflict-request', ownerSessionId: 'session-conflict', repoPath: process.cwd(), goal: 'conflict goal', routerSessionId: 'session-router' } },
+    { type: 'planning.task.linked', data: { requestId: 'conflict-request', taskId: 'shared-task' } },
+    { type: 'planning.submitted', data: { requestId: 'conflict-request', ownerSessionId: 'session-conflict', plan: conflictPlan } },
+    { type: 'plan.approval.requested', data: { planId: conflictPlan.id } },
+    { type: 'plan.approved', data: { planId: conflictPlan.id } },
+    { type: 'node.dispatch.intent', data: { planId: conflictPlan.id, nodeId: 'node-a', attempt: 1, requestId: 'worker-request', workerSessionId: 'session-worker' } },
+    { type: 'node.task.linked', data: { planId: conflictPlan.id, nodeId: 'node-a', attempt: 1, requestId: 'worker-request', taskId: 'shared-task' } },
+    { type: 'task.event.skipped', data: { sourceSeq: 1, taskId: 'shared-task', reason: 'conflicting task association' } },
+  ]
+  const { runtime } = await startRuntime(t, fake, { journalEvents })
+  const scoped = await runtime.snapshot({ sourceSessionId: 'session-conflict' })
+  assert.equal(scoped.plans[0].lastEvent.type, 'node.task.linked')
+  assert.equal(scoped.plans[0].lastEvent.nodeId, 'node-a')
+  const summaries = await runtime.eventSummary({ sourceSessionId: 'session-conflict', planId: conflictPlan.id })
+  assert.equal(summaries.events.some(event => event.type === 'task.event.skipped'), false)
+  assert.doesNotMatch(JSON.stringify(summaries), /shared-task|conflicting task association/)
+})
+
+test('owner snapshots attach safe last events and rebuild the derived index after restart', async t => {
+  const fake = fakeSessionCollab()
+  const { runtime, config } = await startRuntime(t, fake)
+  const inputPlan = plan('plan-last-event', [{ id: 'node-a', title: '节点 A', roleId: 'implementer', acceptance: ['检查 A'] }])
+  await requestAndSubmit(runtime, fake, 'request-last-event', inputPlan)
+  const pending = await runtime.requestPlan({ requestId: 'request-pending-event', goal: 'PRIVATE_PENDING_GOAL' }, ownerExec())
+
+  let scoped = await runtime.snapshot({ sourceSessionId: 'session-owner' })
+  const submitted = scoped.plans.find(row => row.id === inputPlan.id)
+  const unsubmitted = scoped.planningRequests.find(row => row.requestId === pending.requestId)
+  assert.equal(submitted.lastEvent.type, 'plan.approval.requested')
+  assert.equal(submitted.lastEvent.planId, inputPlan.id)
+  assert.equal(unsubmitted.lastEvent.type, 'planning.task.linked')
+  assert.equal(unsubmitted.lastEvent.requestId, pending.requestId)
+  assert.equal(submitted.lastEvent.requestId, 'request-last-event')
+  assert.deepEqual(Object.keys(submitted.lastEvent).sort(), ['at', 'planId', 'requestId', 'seq', 'status', 'type'])
+  assert.deepEqual(Object.keys(unsubmitted.lastEvent).sort(), ['at', 'requestId', 'seq', 'status', 'type'])
+  assert.equal(submitted.lastEvent.summary, undefined)
+  assert.equal(unsubmitted.lastEvent.summary, undefined)
+  assert.equal((await runtime.getSnapshot()).plans[0].lastEvent, undefined)
+  await runtime.submitPlan({ requestId: 'request-last-event', plan: inputPlan }, { agent: fake.agents.get('session-router') })
+  await runtime.decidePlan({ planId: inputPlan.id, decision: 'approve', decisionId: 'decision-last-event' }, { kind: 'human', sessionId: 'session-owner' })
+  scoped = await runtime.snapshot({ sourceSessionId: 'session-owner' })
+  const nodeEvent = scoped.plans.find(row => row.id === inputPlan.id).lastEvent
+  assert.equal(nodeEvent.type, 'node.task.linked')
+  assert.equal(nodeEvent.nodeId, 'node-a')
+  fake.event(scoped.plans[0].nodes[0].collabTaskId, 'task.progress', { phase: 'check', summary: 'PRIVATE_PROGRESS' })
+  await runtime.poll()
+  const latestPlan = (await runtime.snapshot({ sourceSessionId: 'session-owner' })).plans[0]
+  assert.equal(latestPlan.lastEvent.type, 'task.event.applied')
+  assert.equal(latestPlan.lastEvent.nodeId, 'node-a')
+  assert.doesNotMatch(JSON.stringify(latestPlan.lastEvent), /PRIVATE_|summary|taskId|ownerSessionId|repoPath/)
+  await runtime.requestPlan({ requestId: 'request-other-event', goal: 'PRIVATE_OTHER_GOAL' }, ownerExec('session-other-owner'))
+  assert.deepEqual((await runtime.snapshot({ sourceSessionId: 'session-owner' })).plans[0].lastEvent, latestPlan.lastEvent)
+  assert.ok((await runtime.snapshot({ sourceSessionId: 'session-owner' })).lastSeq > latestPlan.lastEvent.seq)
+
+  const originalRead = JingweiJournal.prototype.readAfter
+  let journalReads = 0
+  t.mock.method(JingweiJournal.prototype, 'readAfter', async function (...args) {
+    journalReads++
+    return originalRead.apply(this, args)
+  })
+  for (let index = 0; index < 4; index++) await runtime.snapshot({ sourceSessionId: 'session-owner' })
+  assert.equal(journalReads, 0, 'snapshots use the derived entity index instead of scanning the journal')
+
+  await runtime.dispose()
+  const reopened = (await startRuntime(t, fake, { settingsFile: config.settingsFile, journalFile: config.journalFile })).runtime
+  t.after(() => reopened.dispose())
+  scoped = await reopened.snapshot({ sourceSessionId: 'session-owner' })
+  assert.deepEqual(scoped.plans.find(row => row.id === inputPlan.id).lastEvent, latestPlan.lastEvent)
+  assert.deepEqual(scoped.planningRequests.find(row => row.requestId === pending.requestId).lastEvent, unsubmitted.lastEvent)
 })
 
 test('gate decisions and manual recovery reject non-owner and role actors', async t => {

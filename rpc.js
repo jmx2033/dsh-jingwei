@@ -5,7 +5,7 @@ import { listWorkflowPresets } from './role-presets/index.js'
 
 const MAX_JSON_BYTES = 256 * 1024
 const ENDPOINTS = Object.freeze([
-  'styles', 'snapshot', 'settings/get', 'settings/update', 'planning/request',
+  'styles', 'snapshot', 'events/summary', 'settings/lock', 'settings/get', 'settings/update', 'planning/request',
   'plan/decision', 'gate/decision', 'node/recover',
 ])
 const INVALID_RPC_ID = 'invalid-request'
@@ -149,11 +149,27 @@ async function dispatch(ctx, runtime, endpoint, payload, signal) {
       check(payload === null, '读取样式无需参数。')
       return readFile(new URL('./client.css', import.meta.url), 'utf8')
     case 'snapshot': {
-      if (payload === null) return runtime.snapshot({})
-      fields(payload, ['sourceSessionId'])
-      if (payload.sourceSessionId === null) return runtime.snapshot({})
-      const sourceSessionId = payload.sourceSessionId === undefined ? undefined : sessionId(payload.sourceSessionId)
-      return runtime.snapshot(sourceSessionId === undefined ? {} : { sourceSessionId })
+      if (payload !== null) fields(payload, ['sourceSessionId'])
+      if (payload?.sourceSessionId == null) return { plans: [], planningRequests: [], roleSessions: [], lastSeq: 0, taskEventCursor: 0 }
+      const { id } = await verifiedSource(ctx, runtime, sessionId(payload.sourceSessionId))
+      assertActive(signal)
+      return runtime.snapshot({ sourceSessionId: id })
+    }
+    case 'events/summary': {
+      fields(payload, ['sourceSessionId', 'planId', 'after', 'limit'])
+      const sourceSessionId = sessionId(payload.sourceSessionId)
+      const { id } = await verifiedSource(ctx, runtime, sourceSessionId)
+      const after = payload.after ?? 0
+      const limit = payload.limit ?? 50
+      check(Number.isSafeInteger(after) && after >= 0, 'after 必须为非负安全整数。')
+      check(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, 'limit 必须为 1 到 100 的整数。')
+      const planId = payload.planId === undefined ? undefined : text(payload.planId, 'planId', 256)
+      assertActive(signal)
+      return runtime.eventSummary({ sourceSessionId: id, ...(planId ? { planId } : {}), after, limit })
+    }
+    case 'settings/lock': {
+      check(payload === null, '读取执行锁无需参数。')
+      return runtime.settingsLock()
     }
     case 'settings/get': {
       check(payload === null, '读取设置无需参数。')

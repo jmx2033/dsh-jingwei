@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import {
   approvePlan,
   createInitialState,
@@ -136,6 +137,27 @@ test('persists planning request ownership and links a submitted plan idempotentl
   assert.throws(() => reduceJingweiEvent(state, event(seq + 1, 'planning.submitted', {
     ...submitted, plan: createPlan(planInput({ id: 'plan-request-1', title: '冲突计划' })),
   })), /conflict|already/i)
+})
+
+test('planning submissions compare repositories with native platform path identity', () => {
+  const repoPath = path.join(path.parse(process.cwd()).root, 'JingweiCaseRepo')
+  const request = { requestId: 'case-request', ownerSessionId: 'session-owner', repoPath, goal: '路径一致性' }
+  const initial = reduceJingweiEvent(createInitialState(), event(1, 'planning.requested', request))
+  const submit = candidate => reduceJingweiEvent(initial, event(2, 'planning.submitted', {
+    requestId: request.requestId,
+    ownerSessionId: request.ownerSessionId,
+    plan: planInput({ repoPath: candidate }),
+  }))
+
+  const equivalent = `${repoPath}${path.sep}child${path.sep}..${path.sep}`
+  assert.equal(submit(equivalent).planningRequests[0].status, 'submitted')
+  if (process.platform === 'win32') {
+    assert.equal(submit(repoPath.toLowerCase()).planningRequests[0].status, 'submitted')
+  } else {
+    assert.throws(() => submit(repoPath.toLowerCase()), /repository conflict/)
+  }
+  assert.throws(() => submit(`${repoPath}-other`), /repository conflict/)
+  assert.deepEqual(initial.plans, [], 'rejected or speculative reductions must not mutate the input state')
 })
 
 test('persists dispatch attempt and request ID before linking the base task', () => {
